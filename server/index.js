@@ -1,0 +1,1068 @@
+// Multi Divulgadora — API Node 20 + Postgres
+// Sem dependências pesadas além de `pg`. Sem frameworks.
+// Roda com: node server/index.js  (DATABASE_URL no .env)
+// Planos, marketplaces e limites: fonte da verdade é a home (public/index.html).
+// Link de pagamento: PLACEHOLDER MANUAL — o subagent Zoop está estacionado.
+// Ver "Zoop subagent integration point" em POST /api/payment-links e no README.
+'use strict';
+const http = require('http');
+const https = require('https');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { URL } = require('url');
+
+let Pool = null;
+try { ({ Pool } = require('pg')); } catch (e) { Pool = null; }
+
+const PORT = Number(process.env.PORT || 3000);
+const HOST = process.env.HOST || '0.0.0.0';
+const DATABASE_URL = process.env.DATABASE_URL || '';
+const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
+const GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET || '';
+const GOOGLE_REDIRECT_URI = process.env.GOOGLE_REDIRECT_URI || 'https://multidivulgadora.app/auth/google/callback';
+let SESSION_SECRET = process.env.SESSION_SECRET || '';
+if (!SESSION_SECRET) {
+  SESSION_SECRET = crypto.randomBytes(32).toString('hex');
+  console.warn('[auth] SESSION_SECRET não configurado — gerado um aleatório em memória; sessões não sobrevivem a restart. Gere um fixo com: openssl rand -hex 32');
+}
+const SESSION_DAYS = 30;
+const ADMIN_EMAIL = 'usemultihub@gmail.com';
+function isAdminEmail(email) { return String(email || '').toLowerCase() === ADMIN_EMAIL; }
+
+// Provedor de envio de WhatsApp (Evolution API ou similar). Opcional:
+// sem ele a fila fica em "queued" e NADA é marcado como enviado.
+const WHATSAPP_PROVIDER_URL = (process.env.WHATSAPP_PROVIDER_URL || '').replace(/\/$/, '');
+const WHATSAPP_PROVIDER_TOKEN = process.env.WHATSAPP_PROVIDER_TOKEN || '';
+
+// Chave de criptografia das chaves de IA dos clientes (AES-256-GCM, 32 bytes em hex).
+const ENCRYPTION_KEY_HEX = process.env.ENCRYPTION_KEY || '';
+function encryptionKey() {
+  if (!/^[0-9a-fA-F]{64}$/.test(ENCRYPTION_KEY_HEX)) return null;
+  return Buffer.from(ENCRYPTION_KEY_HEX, 'hex');
+}
+function encryptSecret(plain) {
+  const key = encryptionKey();
+  if (!key) throw new Error('ENCRYPTION_KEY não configurado');
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const enc = Buffer.concat([cipher.update(String(plain), 'utf8'), cipher.final()]);
+  return { enc: enc.toString('base64'), iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64') };
+}
+function decryptSecret(encB64, ivB64, tagB64) {
+  const key = encryptionKey();
+  if (!key) throw new Error('ENCRYPTION_KEY não configurado');
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(ivB64, 'base64'));
+  decipher.setAuthTag(Buffer.from(tagB64, 'base64'));
+  return Buffer.concat([decipher.update(Buffer.from(encB64, 'base64')), decipher.final()]).toString('utf8');
+}
+
+const PUBLIC_DIR = path.join(__dirname, '..', 'public');
+const pool = (Pool && DATABASE_URL) ? new Pool({ connectionString: DATABASE_URL, max: 10 }) : null;
+
+// ---------- Planos (preços da home; anual = -20% no valor mensal) ----------
+const PLANS = {
+  free: { id: 'free', name: 'Free', price_monthly: 0, annual_discount_pct: 20, guarantee_days: 7,
+    groups_limit: 1, connections_limit: 1, resellers_limit: 0,
+    features: ['Post sob demanda', 'Links de afiliado automáticos', 'Vitrine básica', 'Link de pagamento IA'] },
+  ini: { id: 'ini', name: 'Iniciante', price_monthly: 59.90, annual_discount_pct: 20, guarantee_days: 7,
+    groups_limit: 1, connections_limit: 1, resellers_limit: 0,
+    features: ['Gerador de ofertas sem limite', 'Links de afiliado automáticos', 'Imagens para Instagram', 'Vitrine personalizada', 'Promoções no WhatsApp', 'Link de pagamento IA'] },
+  pro: { id: 'pro', name: 'Pro', price_monthly: 89.90, annual_discount_pct: 20, guarantee_days: 7,
+    groups_limit: 5, connections_limit: 2, resellers_limit: 5,
+    features: ['Tudo do Iniciante', 'Gestão de leads', 'Espelhamento e modo clone', 'Link preview', 'Filas e agendamento', 'Fura fila e marcar todos', 'Segmentação por nicho', 'SubID por marketplace', 'Respostas no Instagram', 'Link de pagamento IA'] },
+  cre: { id: 'cre', name: 'Creators', price_monthly: 149, annual_discount_pct: 20, guarantee_days: 7, popular: true,
+    groups_limit: 15, connections_limit: 3, resellers_limit: 20,
+    features: ['Tudo do Pro', 'Conexão extra por R$ 29,90', 'Link de pagamento IA'] },
+  emp: { id: 'emp', name: 'Empresarial', price_monthly: 300, from_price: true, annual_discount_pct: 20, guarantee_days: 7,
+    groups_limit: 300, connections_limit: 5, resellers_limit: 100,
+    features: ['Tudo do Creators', '2 números conectados', 'Infraestrutura dedicada', 'Consultoria de configuração', 'Link de pagamento IA'] },
+};
+function planOf(id) { return PLANS[id] || PLANS.free; }
+function planPrice(p, period) {
+  if (!p.price_monthly) return 0;
+  const v = period === 'annual' ? p.price_monthly * 0.8 : p.price_monthly;
+  return Math.round(v * 100) / 100;
+}
+const MARKETPLACES = ['shopee', 'amazon', 'magalu', 'mercado_livre', 'tiktok_shop', 'shein', 'natura', 'avon'];
+
+// ---------- Helpers ----------
+function send(res, code, obj, type) {
+  const body = type === 'text' ? String(obj) : JSON.stringify(obj);
+  res.writeHead(code, { 'Content-Type': type === 'text' ? 'text/plain; charset=utf-8' : 'application/json; charset=utf-8' });
+  res.end(body);
+}
+function serverError(res, e) {
+  try { console.error('[erro]', e && e.stack ? e.stack : e); } catch (_) {}
+  return send(res, 500, { error: 'Erro interno — tente novamente' });
+}
+const RATE_LIMITS = new Map();
+function rateLimited(req, res, key, limit, windowMs) {
+  const now = Date.now();
+  const arr = (RATE_LIMITS.get(key) || []).filter((t) => now - t < windowMs);
+  if (arr.length >= limit) {
+    RATE_LIMITS.set(key, arr);
+    const retryAfter = Math.ceil((arr[0] + windowMs - now) / 1000);
+    res.writeHead(429, { 'Content-Type': 'application/json; charset=utf-8', 'Retry-After': String(Math.max(retryAfter, 1)) });
+    res.end(JSON.stringify({ error: 'Muitas requisições — aguarde um momento e tente novamente' }));
+    return true;
+  }
+  arr.push(now); RATE_LIMITS.set(key, arr);
+  return false;
+}
+function clientIp(req) {
+  const fwd = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  return fwd || (req.socket && req.socket.remoteAddress) || 'desconhecido';
+}
+function readBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = []; let size = 0;
+    req.on('data', (c) => { size += c.length; if (size > limit) { reject(new Error('body too large')); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+async function readJson(req, limit) {
+  const buf = await readBody(req, limit || 1024 * 1024);
+  const text = buf.toString('utf8').trim();
+  if (!text) return {};
+  return JSON.parse(text);
+}
+async function query(text, params) {
+  if (!pool) throw new Error('DATABASE_URL não configurado');
+  return pool.query(text, params);
+}
+function pick(body, cols) {
+  const out = {};
+  for (const c of cols) if (body && Object.prototype.hasOwnProperty.call(body, c)) out[c] = body[c];
+  return out;
+}
+function isInt(v) { return /^\d+$/.test(String(v)); }
+function isHttpUrl(u) { return typeof u === 'string' && /^https?:\/\//i.test(u.trim()); }
+function requireDb(res) {
+  if (!pool) { send(res, 503, { error: 'Banco de dados não configurado (DATABASE_URL)' }); return false; }
+  return true;
+}
+function validEmail(e) { return typeof e === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e.trim()); }
+function digits(s) { return String(s || '').replace(/\D/g, ''); }
+
+// ---------- Auth (Google OAuth + sessão por tenant) ----------
+function parseCookies(req) {
+  const out = {};
+  (req.headers.cookie || '').split(';').forEach((part) => {
+    const i = part.indexOf('=');
+    if (i > 0) {
+      const k = part.slice(0, i).trim();
+      const v = part.slice(i + 1).trim();
+      try { out[k] = decodeURIComponent(v); } catch (e) { out[k] = v; }
+    }
+  });
+  return out;
+}
+function csrfTokenFor(sessionToken) {
+  return crypto.createHmac('sha256', SESSION_SECRET).update(String(sessionToken || '')).digest('hex');
+}
+function csrfValid(req, session) {
+  const given = String(req.headers['x-csrf-token'] || '');
+  const want = String(session.csrf || '');
+  if (!given || given.length !== want.length) return false;
+  try { return crypto.timingSafeEqual(Buffer.from(given), Buffer.from(want)); } catch (e) { return false; }
+}
+function isSecureReq(req) {
+  return req.headers['x-forwarded-proto'] === 'https' || !!req.socket.encrypted || GOOGLE_REDIRECT_URI.startsWith('https://');
+}
+function cookieHeader(name, value, req, maxAge, path) {
+  let c = name + '=' + encodeURIComponent(value) + '; HttpOnly; Path=' + (path || '/') + '; Max-Age=' + maxAge + '; SameSite=Lax';
+  if (isSecureReq(req)) c += '; Secure';
+  return c;
+}
+function signState() {
+  const rand = crypto.randomBytes(16).toString('hex');
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(rand).digest('hex').slice(0, 16);
+  return rand + '.' + sig;
+}
+function verifyState(state) {
+  if (!state || typeof state !== 'string') return false;
+  const parts = state.split('.');
+  if (parts.length !== 2 || parts[1].length !== 16) return false;
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(parts[0]).digest('hex').slice(0, 16);
+  try { return crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(parts[1])); } catch (e) { return false; }
+}
+function httpsJson(url, opts) {
+  return new Promise((resolve, reject) => {
+    const req = https.request(url, opts || {}, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        let data;
+        try { data = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch (e) { return reject(new Error('Resposta inválida do Google (HTTP ' + res.statusCode + ')')); }
+        if (res.statusCode >= 400) return reject(new Error((data && (data.error_description || data.error)) || ('Google retornou HTTP ' + res.statusCode)));
+        resolve(data);
+      });
+    });
+    req.on('error', reject);
+    if (opts && opts.body) req.write(opts.body);
+    req.end();
+  });
+}
+let authCache = { ready: null, at: 0 };
+async function authReady() {
+  if (!pool) return false;
+  const now = Date.now();
+  if (authCache.ready !== null && now - authCache.at < 60000) return authCache.ready;
+  try {
+    const r = await pool.query("SELECT to_regclass('public.tenants') AS t, to_regclass('public.users') AS u, to_regclass('public.sessions') AS s");
+    const cp = await pool.query("SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='tenants' AND column_name='plan'");
+    const ready = !!(r.rows[0].t && r.rows[0].u && r.rows[0].s) && cp.rows.length > 0;
+    authCache = { ready, at: now };
+    return ready;
+  } catch (e) { authCache = { ready: false, at: now }; return false; }
+}
+async function getSession(req) {
+  const token = parseCookies(req).session;
+  if (!token) return null;
+  const hash = crypto.createHash('sha256').update(token).digest('hex');
+  const r = await query('SELECT s.user_id, s.tenant_id, u.name, u.email, u.picture, u.phone, u.role, t.name AS tenant_name, t.plan AS tenant_plan, t.billing_period FROM sessions s JOIN users u ON u.id=s.user_id JOIN tenants t ON t.id=s.tenant_id WHERE s.token_hash=$1 AND s.expires_at > now()', [hash]);
+  if (!r.rows.length) return null;
+  const row = r.rows[0];
+  return {
+    userId: row.user_id, tenantId: row.tenant_id, role: row.role,
+    user: { name: row.name, email: row.email, picture: row.picture },
+    tenant: { id: row.tenant_id, name: row.tenant_name, plan: row.tenant_plan || 'free', billing_period: row.billing_period || 'monthly' },
+    is_admin: isAdminEmail(row.email),
+    needs_profile_completion: !(row.phone && String(row.phone).trim()),
+    csrf: csrfTokenFor(token),
+  };
+}
+async function requireAuth(req, res) {
+  if (!parseCookies(req).session) { send(res, 401, { error: 'Não autenticado — faça login com o Google' }); return null; }
+  if (!pool) { send(res, 503, { error: 'Banco de dados não configurado (DATABASE_URL)' }); return null; }
+  if (!(await authReady())) { send(res, 503, { error: 'Auth/multi-tenant não instalado no banco — rode db/init.sql' }); return null; }
+  const s = await getSession(req);
+  if (!s) { send(res, 401, { error: 'Não autenticado — faça login com o Google' }); return null; }
+  return s;
+}
+async function requireAdmin(req, res) {
+  const s = await requireAuth(req, res);
+  if (!s) return null;
+  if (!s.is_admin) { send(res, 403, { error: 'Acesso restrito — área do administrador' }); return null; }
+  return s;
+}
+async function createSession(client, userId, tenantId) {
+  const token = crypto.randomBytes(32).toString('hex');
+  const hash = crypto.createHash('sha256').update(token).digest('hex');
+  const expires = new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000);
+  await client.query('INSERT INTO sessions (token_hash, user_id, tenant_id, expires_at) VALUES ($1,$2,$3,$4)', [hash, userId, tenantId, expires]);
+  return { token, expires };
+}
+function slugify(name) {
+  const s = String(name || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  return s || 'conta';
+}
+async function findOrCreateGoogleUser(client, profile) {
+  const sub = String(profile.sub || '');
+  const email = String(profile.email || '').toLowerCase();
+  const name = String(profile.name || email.split('@')[0] || 'Minha conta');
+  const picture = profile.picture || null;
+  const existing = await client.query('SELECT u.id, u.tenant_id, t.name AS tenant_name FROM users u JOIN tenants t ON t.id=u.tenant_id WHERE u.google_sub=$1', [sub]);
+  if (existing.rows.length) {
+    await client.query('UPDATE users SET name=$1, picture=$2, email=$3 WHERE id=$4', [name, picture, email, existing.rows[0].id]);
+    return { userId: existing.rows[0].id, tenantId: existing.rows[0].tenant_id, tenantName: existing.rows[0].tenant_name };
+  }
+  let base = slugify(name);
+  let slug = base; let n = 0;
+  for (;;) {
+    const chk = await client.query('SELECT 1 FROM tenants WHERE slug=$1', [slug]);
+    if (!chk.rows.length) break;
+    n += 1; slug = base + '-' + n;
+  }
+  const tr = await client.query('INSERT INTO tenants (name, slug) VALUES ($1,$2) RETURNING id', [name, slug]);
+  const tenantId = tr.rows[0].id;
+  const u = await client.query("INSERT INTO users (tenant_id, google_sub, email, name, picture, role) VALUES ($1,$2,$3,$4,$5,'owner') RETURNING id", [tenantId, sub, email, name, picture]);
+  await client.query('UPDATE tenants SET owner_user_id=$1 WHERE id=$2', [u.rows[0].id, tenantId]);
+  return { userId: u.rows[0].id, tenantId, tenantName: name };
+}
+async function refBelongs(table, id, tid) {
+  if (id === null || id === undefined || id === '') return true;
+  if (!isInt(id)) return false;
+  const r = await query(`SELECT 1 FROM ${table} WHERE id=$1 AND tenant_id=$2`, [id, tid]);
+  return r.rows.length > 0;
+}
+// Limite do plano (servidor, não só front). Admin não é limitado.
+async function checkPlanLimit(session, kind) {
+  if (session.is_admin) return null;
+  const plan = planOf(session.tenant.plan);
+  const map = { groups: ['whatsapp_groups', plan.groups_limit, 'grupos'], connections: ['whatsapp_connections', plan.connections_limit, 'conexões de WhatsApp'], resellers: ['resellers', plan.resellers_limit, 'revendedores'] };
+  const [table, limit, label] = map[kind];
+  const r = await query(`SELECT count(*)::int AS n FROM ${table} WHERE tenant_id=$1`, [session.tenantId]);
+  if (r.rows[0].n >= limit) return `Limite do plano ${plan.name} atingido: no máximo ${limit} ${label}. Faça upgrade de plano para adicionar mais.`;
+  return null;
+}
+
+// ---------- IA: chamada ao provedor do cliente (BYOK, OpenAI-compatible) ----------
+// Chama {base_url}/chat/completions. Nunca loga a chave. Timeout 30s.
+function callAiProvider(conn, apiKey, systemPrompt, userText, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    let u;
+    try { u = new URL(String(conn.base_url || 'https://api.openai.com/v1').replace(/\/$/, '') + '/chat/completions'); }
+    catch (e) { return reject(new Error('base_url da conexão de IA inválida')); }
+    const lib = u.protocol === 'http:' ? http : https;
+    const payload = JSON.stringify({
+      model: conn.model,
+      messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: userText }],
+      temperature: 0.7,
+    });
+    const req = lib.request(u, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + apiKey, 'Content-Length': Buffer.byteLength(payload) },
+      timeout: timeoutMs || 30000,
+    }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        let data;
+        try { data = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch (e) { return reject(new Error('Resposta inválida do provedor de IA')); }
+        if (res.statusCode >= 400) return reject(new Error('Provedor de IA retornou HTTP ' + res.statusCode));
+        const text = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+        if (!text) return reject(new Error('Provedor de IA não retornou texto'));
+        resolve(String(text).trim());
+      });
+    });
+    req.on('timeout', () => { req.destroy(new Error('Tempo esgotado ao chamar o provedor de IA')); });
+    req.on('error', reject);
+    req.write(payload);
+    req.end();
+  });
+}
+function fillPrompt(template, vars) {
+  let out = String(template || '');
+  for (const [k, v] of Object.entries(vars || {})) out = out.split('{{' + k + '}}').join(String(v === undefined || v === null ? '' : v));
+  return out;
+}
+// Fallback local (os tons da home). Usado quando o tenant NÃO conectou IA.
+// É um modelo fixo, não IA — a resposta sempre diz fallback:true.
+function templatePost(kind, v) {
+  const price = v.preco || '';
+  const linkLine = v.link ? '\nGaranta o seu aqui 👇\n' + v.link : '';
+  if (v.tom === 'urgent') return `🔥 ${v.produto} por apenas *${price}*${v.parcelas ? ' ' + v.parcelas : ''}.\n\nAproveite agora 👇${linkLine}`;
+  if (v.tom === 'professional') return `*${v.produto}*\n\nInvestimento: ${price}${v.parcelas ? ' ' + v.parcelas : ''}\nPagamento seguro e confirmação imediata.\n\nPara adquirir, acesse o link abaixo:${linkLine}`;
+  return `Oi, pessoal! 💚\n\nSeparei algo especial pra vocês: *${v.produto}* por *${price}*${v.parcelas ? ' ' + v.parcelas : ''}.\n\nÉ só tocar no link para garantir 👇${linkLine}`;
+}
+const PROMPT_BY_KIND = { affiliate: 'post_afiliado', shop: 'post_lojista', payment: 'mensagem_pagamento' };
+
+async function handle(req, res) {
+  const url = new URL(req.url, 'http://localhost');
+  const p = url.pathname;
+  const method = req.method;
+  const ip = clientIp(req);
+  if (p.startsWith('/auth/') && rateLimited(req, res, 'auth:' + ip, 10, 60 * 1000)) return;
+  if (p === '/api/leads' && method === 'POST' && rateLimited(req, res, 'leads:' + ip, 10, 60 * 1000)) return;
+
+  // --- Saúde (pública, funciona sem banco) ---
+  if (p === '/api/health' && method === 'GET') {
+    let db = 'sem banco';
+    if (pool) { try { await pool.query('SELECT 1'); db = 'ok'; } catch (e) { console.error('[health] falha no banco:', e && e.message ? e.message : e); db = 'erro'; } }
+    return send(res, 200, { status: 'ok', app: 'multidivulgadora', db, time: new Date().toISOString() });
+  }
+  // --- Planos (públicos, funcionam sem banco) ---
+  if (p === '/api/plans' && method === 'GET') {
+    const period = url.searchParams.get('period') === 'annual' ? 'annual' : 'monthly';
+    const plans = Object.values(PLANS).map((pl) => ({
+      id: pl.id, name: pl.name, price_monthly: planPrice(pl, period), price_monthly_full: pl.price_monthly,
+      billing_period: period, annual_discount_pct: pl.annual_discount_pct, guarantee_days: pl.guarantee_days,
+      groups_limit: pl.groups_limit, connections_limit: pl.connections_limit, resellers_limit: pl.resellers_limit,
+      features: pl.features, popular: !!pl.popular, from_price: !!pl.from_price,
+      annual_total: pl.price_monthly ? Math.round(planPrice(pl, 'annual') * 12 * 100) / 100 : 0,
+    }));
+    return send(res, 200, { plans });
+  }
+  // --- Lead da home (público, sem sessão) ---
+  if (p === '/api/leads' && method === 'POST') {
+    if (!requireDb(res)) return;
+    try {
+      const body = await readJson(req);
+      const name = typeof body.name === 'string' ? body.name.trim() : '';
+      const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+      const wa = digits(body.whatsapp);
+      if (name.length < 2 || name.length > 120) return send(res, 400, { error: 'Informe o nome completo' });
+      if (!validEmail(email)) return send(res, 400, { error: 'Informe um e-mail válido' });
+      if (wa.length < 10 || wa.length > 11) return send(res, 400, { error: 'Informe o WhatsApp com DDD (10 ou 11 dígitos)' });
+      await query('INSERT INTO leads (name, email, whatsapp, source) VALUES ($1,$2,$3,$4)', [name, email, wa, typeof body.source === 'string' ? body.source.slice(0, 32) : 'home']);
+      return send(res, 201, { ok: true });
+    } catch (e) { return serverError(res, e); }
+  }
+  // --- Login com Google ---
+  if (p === '/auth/google' && method === 'GET') {
+    if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET) return send(res, 503, 'Login com Google não configurado — defina GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET no .env', 'text');
+    const state = signState();
+    const authUrl = 'https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({
+      client_id: GOOGLE_CLIENT_ID, redirect_uri: GOOGLE_REDIRECT_URI, response_type: 'code',
+      scope: 'openid email profile', access_type: 'online', prompt: 'select_account', state,
+    }).toString();
+    res.writeHead(302, { Location: authUrl, 'Set-Cookie': cookieHeader('oauth_state', state, req, 600, '/auth/google/callback') });
+    return res.end();
+  }
+  if (p === '/auth/google/callback' && method === 'GET') {
+    try {
+      const code = url.searchParams.get('code');
+      const state = url.searchParams.get('state');
+      const stateCookie = parseCookies(req).oauth_state;
+      if (!code) return send(res, 400, 'Login cancelado ou código ausente', 'text');
+      if (!state || !stateCookie || state !== stateCookie || !verifyState(state)) return send(res, 400, 'State inválido — tente entrar novamente', 'text');
+      if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET) return send(res, 503, 'Login com Google não configurado', 'text');
+      if (!pool) return send(res, 503, 'Banco de dados não configurado (DATABASE_URL)', 'text');
+      if (!(await authReady())) return send(res, 503, 'Auth/multi-tenant não instalado no banco — rode db/init.sql', 'text');
+      const tokens = await httpsJson('https://oauth2.googleapis.com/token', {
+        method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ code, client_id: GOOGLE_CLIENT_ID, client_secret: GOOGLE_CLIENT_SECRET, redirect_uri: GOOGLE_REDIRECT_URI, grant_type: 'authorization_code' }).toString(),
+      });
+      if (!tokens.access_token) return send(res, 500, 'Google não retornou access_token', 'text');
+      const profile = await httpsJson('https://www.googleapis.com/oauth2/v3/userinfo', { headers: { Authorization: 'Bearer ' + tokens.access_token } });
+      if (!profile.sub || !profile.email) return send(res, 500, 'Google não retornou perfil (sub/email)', 'text');
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const who = await findOrCreateGoogleUser(client, profile);
+        const sess = await createSession(client, who.userId, who.tenantId);
+        await client.query('COMMIT');
+        res.writeHead(302, {
+          Location: '/app.html',
+          'Set-Cookie': [
+            cookieHeader('session', sess.token, req, SESSION_DAYS * 24 * 60 * 60, '/'),
+            cookieHeader('oauth_state', '', req, 0, '/auth/google/callback'),
+          ],
+        });
+        return res.end();
+      } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
+    } catch (e) { console.error('[auth] falha no login com Google:', e && e.message ? e.message : e); return send(res, 500, 'Falha no login com Google — tente novamente', 'text'); }
+  }
+  if (p === '/api/auth/me' && method === 'GET') {
+    if (!pool) return send(res, 503, { error: 'Banco de dados não configurado (DATABASE_URL)' });
+    if (!(await authReady())) return send(res, 503, { error: 'Auth/multi-tenant não instalado no banco — rode db/init.sql' });
+    const s = await getSession(req);
+    if (!s) return send(res, 401, { error: 'Não autenticado' });
+    return send(res, 200, { user: s.user, tenant: s.tenant, role: s.role, is_admin: s.is_admin, needs_profile_completion: s.needs_profile_completion === true, csrf_token: s.csrf, plan_limits: planOf(s.tenant.plan) });
+  }
+  if (p === '/api/auth/logout' && method === 'POST') {
+    try {
+      const token = parseCookies(req).session;
+      if (token && pool && (await authReady())) {
+        await query('DELETE FROM sessions WHERE token_hash=$1', [crypto.createHash('sha256').update(token).digest('hex')]);
+      }
+    } catch (e) { /* logout é idempotente */ }
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Set-Cookie': cookieHeader('session', '', req, 0, '/') });
+    return res.end(JSON.stringify({ logged_out: true }));
+  }
+  // --- Vitrine pública (sem sessão) ---
+  const vitrineMatch = p.match(/^\/api\/vitrine\/([A-Za-z0-9-]+)$/);
+  if (vitrineMatch && method === 'GET') {
+    if (!requireDb(res)) return;
+    try {
+      const vs = await query('SELECT v.title, v.slug, t.id AS tenant_id, t.name AS tenant_name FROM vitrine_settings v JOIN tenants t ON t.id=v.tenant_id WHERE v.slug=$1 AND v.active=true', [vitrineMatch[1]]);
+      if (!vs.rows.length) return send(res, 404, { error: 'Vitrine não encontrada' });
+      const prods = await query('SELECT id, name, description, price_cents, type, image_url FROM products WHERE tenant_id=$1 AND active=true ORDER BY created_at DESC', [vs.rows[0].tenant_id]);
+      return send(res, 200, { vitrine: vs.rows[0], products: prods.rows });
+    } catch (e) { return serverError(res, e); }
+  }
+
+  // --- Guarda: /api/* exige sessão, exceto health, plans, POST /api/leads,
+  // vitrine pública, /api/auth/me e /api/auth/logout ---
+  const isPublicApi = p === '/api/health' || p === '/api/plans' || (p === '/api/leads' && method === 'POST') || (vitrineMatch && method === 'GET') || p === '/api/auth/me' || p === '/api/auth/logout';
+  if (p.startsWith('/api/') && !isPublicApi) {
+    const s = await requireAuth(req, res);
+    if (!s) return;
+    req.session = s;
+    const isWrite = method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE';
+    if (isWrite && !csrfValid(req, s)) {
+      return send(res, 403, { error: 'Token de segurança inválido — recarregue a página e tente novamente' });
+    }
+    // Telefone obrigatório no servidor: bloqueia ESCRITAS até o telefone ser
+    // salvo. Exceções: o próprio perfil e /api/auth/*.
+    if (isWrite && s.needs_profile_completion && !p.startsWith('/api/profile') && !p.startsWith('/api/auth/')) {
+      return send(res, 403, { error: 'Complete seu perfil: cadastre o telefone/WhatsApp antes de continuar' });
+    }
+  }
+
+  // --- Perfil ---
+  if (p === '/api/profile' && method === 'GET') {
+    if (!requireDb(res)) return;
+    try {
+      const r = await query('SELECT u.id, u.name, u.email, u.picture, u.phone, t.id AS tenant_id, t.name AS tenant_name, t.plan AS tenant_plan FROM users u JOIN tenants t ON t.id=u.tenant_id WHERE u.id=$1', [req.session.userId]);
+      if (!r.rows.length) return send(res, 404, { error: 'Usuário não encontrado' });
+      const row = r.rows[0];
+      return send(res, 200, { id: row.id, name: row.name, email: row.email, picture: row.picture, phone: row.phone || '', is_admin: isAdminEmail(row.email), needs_profile_completion: !(row.phone && String(row.phone).trim()), tenant: { id: row.tenant_id, name: row.tenant_name, plan: row.tenant_plan || 'free' } });
+    } catch (e) { return serverError(res, e); }
+  }
+  if (p === '/api/profile' && (method === 'PUT' || method === 'PATCH')) {
+    if (!requireDb(res)) return;
+    try {
+      const body = await readJson(req, 256 * 1024);
+      const name = typeof body.name === 'string' ? body.name.trim() : null;
+      const phone = typeof body.phone === 'string' ? digits(body.phone) : null;
+      const tenantName = typeof body.tenant_name === 'string' ? body.tenant_name.trim() : null;
+      if (name !== null && (name.length < 1 || name.length > 120)) return send(res, 400, { error: 'Nome inválido (1 a 120 caracteres)' });
+      const cur = await query('SELECT phone FROM users WHERE id=$1', [req.session.userId]);
+      const currentPhone = cur.rows.length && cur.rows[0].phone ? digits(cur.rows[0].phone) : '';
+      if (phone !== null && (phone.length < 10 || phone.length > 11)) return send(res, 400, { error: 'Telefone/WhatsApp obrigatório: informe um número válido com DDD (10 ou 11 dígitos)' });
+      if (phone === null && currentPhone.length < 10) return send(res, 400, { error: 'Telefone/WhatsApp obrigatório: informe um número válido com DDD (10 ou 11 dígitos)' });
+      if (tenantName !== null && (tenantName.length < 1 || tenantName.length > 120)) return send(res, 400, { error: 'Nome da conta inválido (1 a 120 caracteres)' });
+      if (name !== null) await query('UPDATE users SET name=$1 WHERE id=$2', [name, req.session.userId]);
+      if (phone !== null) await query('UPDATE users SET phone=$1 WHERE id=$2', [phone, req.session.userId]);
+      if (tenantName !== null) await query('UPDATE tenants SET name=$1 WHERE id=$2', [tenantName, req.session.tenantId]);
+      return send(res, 200, { saved: true });
+    } catch (e) { return send(res, 400, { error: 'Dados inválidos' }); }
+  }
+
+  // --- Tenant (leitura + edição de nome/horário; plano em /api/tenant/plan) ---
+  if (p === '/api/tenant' && method === 'GET') {
+    if (!requireDb(res)) return;
+    try {
+      const r = await query('SELECT id, name, slug, plan, billing_period, operating_days, operating_start, operating_end, created_at FROM tenants WHERE id=$1', [req.session.tenantId]);
+      if (!r.rows.length) return send(res, 404, { error: 'Conta não encontrada' });
+      return send(res, 200, Object.assign({}, r.rows[0], { plan_limits: planOf(r.rows[0].plan) }));
+    } catch (e) { return serverError(res, e); }
+  }
+  if (p === '/api/tenant' && (method === 'PUT' || method === 'PATCH')) {
+    if (!requireDb(res)) return;
+    try {
+      const body = await readJson(req, 256 * 1024);
+      if (body.name !== undefined) {
+        const n = String(body.name).trim();
+        if (n.length < 1 || n.length > 120) return send(res, 400, { error: 'Nome da conta inválido (1 a 120 caracteres)' });
+        await query('UPDATE tenants SET name=$1 WHERE id=$2', [n, req.session.tenantId]);
+      }
+      if (body.operating_days !== undefined) {
+        const days = String(body.operating_days).split(',').map((d) => Number(d.trim())).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6);
+        if (!days.length) return send(res, 400, { error: 'Dias de funcionamento inválidos (0=domingo .. 6=sábado)' });
+        await query('UPDATE tenants SET operating_days=$1 WHERE id=$2', [days.join(','), req.session.tenantId]);
+      }
+      if (body.operating_start !== undefined && /^([01]\d|2[0-3]):[0-5]\d$/.test(String(body.operating_start))) await query('UPDATE tenants SET operating_start=$1 WHERE id=$2', [body.operating_start, req.session.tenantId]);
+      if (body.operating_end !== undefined && /^([01]\d|2[0-3]):[0-5]\d$/.test(String(body.operating_end))) await query('UPDATE tenants SET operating_end=$1 WHERE id=$2', [body.operating_end, req.session.tenantId]);
+      if (body.billing_period !== undefined && ['monthly', 'annual'].includes(body.billing_period)) await query('UPDATE tenants SET billing_period=$1 WHERE id=$2', [body.billing_period, req.session.tenantId]);
+      return send(res, 200, { saved: true });
+    } catch (e) { return serverError(res, e); }
+  }
+  // Troca de plano: só grava o plano escolhido. SEM checkout/pagamento ainda:
+  // nenhuma cobrança é feita e nenhum dado de pagamento é coletado.
+  if (p === '/api/tenant/plan' && method === 'POST') {
+    if (!requireDb(res)) return;
+    if (req.session.role !== 'owner' && !req.session.is_admin) return send(res, 403, { error: 'Só o dono da conta pode trocar o plano' });
+    try {
+      const body = await readJson(req);
+      const plan = String(body.plan || '');
+      const period = body.billing_period === 'annual' ? 'annual' : 'monthly';
+      if (!PLANS[plan]) return send(res, 400, { error: 'Plano inválido' });
+      await query('UPDATE tenants SET plan=$1, billing_period=$2 WHERE id=$3', [plan, period, req.session.tenantId]);
+      return send(res, 200, { saved: true, plan, billing_period: period, price_monthly: planPrice(PLANS[plan], period), checkout_connected: false, note: 'Plano registrado. Checkout/pagamento ainda não conectado — nenhuma cobrança foi feita.' });
+    } catch (e) { return serverError(res, e); }
+  }
+
+  // --- Admin: assinantes e leads ---
+  if (p === '/api/admin/subscribers' && method === 'GET') {
+    if (!requireDb(res)) return;
+    const admin = await requireAdmin(req, res);
+    if (!admin) return;
+    try {
+      const r = await query(
+        'SELECT t.id AS tenant_id, t.name AS account, t.plan, t.created_at,' +
+        ' u.name AS owner_name, u.email AS owner_email, u.phone AS owner_phone,' +
+        ' (SELECT count(*)::int FROM products pr WHERE pr.tenant_id=t.id) AS products_count,' +
+        ' (SELECT count(*)::int FROM whatsapp_groups g WHERE g.tenant_id=t.id) AS groups_count,' +
+        ' (SELECT count(*)::int FROM queue_items q WHERE q.tenant_id=t.id AND q.status=\'sent\') AS sent_count' +
+        ' FROM tenants t LEFT JOIN users u ON u.id=t.owner_user_id ORDER BY t.created_at DESC'
+      );
+      return send(res, 200, r.rows);
+    } catch (e) { return serverError(res, e); }
+  }
+  if (p === '/api/leads' && method === 'GET') {
+    if (!requireDb(res)) return;
+    const s = req.session;
+    if (s.role !== 'owner' && !s.is_admin) return send(res, 403, { error: 'Só o dono da conta vê os leads' });
+    try {
+      const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit') || 100) || 100));
+      const r = await query('SELECT id, name, email, whatsapp, source, status, created_at FROM leads ORDER BY created_at DESC LIMIT $1', [limit]);
+      return send(res, 200, r.rows);
+    } catch (e) { return serverError(res, e); }
+  }
+  const leadStatusMatch = p.match(/^\/api\/leads\/(\d+)$/);
+  if (leadStatusMatch && (method === 'PUT' || method === 'PATCH')) {
+    if (!requireDb(res)) return;
+    try {
+      const body = await readJson(req);
+      if (!['new', 'contacted', 'converted'].includes(body.status)) return send(res, 400, { error: 'Status inválido' });
+      const r = await query('UPDATE leads SET status=$1 WHERE id=$2 RETURNING id, name, email, whatsapp, source, status, created_at', [body.status, leadStatusMatch[1]]);
+      if (!r.rows.length) return send(res, 404, { error: 'Lead não encontrado' });
+      return send(res, 200, r.rows[0]);
+    } catch (e) { return serverError(res, e); }
+  }
+
+  // --- CRUD genérico (whitelist, tenant isolado, limites de plano no create) ---
+  const TABLES = {
+    products: { cols: ['name', 'description', 'price_cents', 'type', 'image_url', 'active'], read: ['id', 'name', 'description', 'price_cents', 'type', 'image_url', 'active', 'created_at'] },
+    'affiliate-ids': { table: 'affiliate_ids', cols: ['marketplace', 'affiliate_id', 'sub_id'], read: ['id', 'marketplace', 'affiliate_id', 'sub_id', 'created_at'] },
+    'whatsapp-connections': { table: 'whatsapp_connections', cols: ['label', 'phone', 'provider', 'status'], read: ['id', 'label', 'phone', 'provider', 'status', 'created_at'] },
+    'whatsapp-groups': { table: 'whatsapp_groups', cols: ['connection_id', 'name', 'group_jid', 'niche', 'member_count'], read: ['id', 'connection_id', 'name', 'group_jid', 'niche', 'member_count', 'created_at'] },
+    resellers: { cols: ['user_id', 'name', 'email', 'whatsapp'], read: ['id', 'user_id', 'name', 'email', 'whatsapp', 'created_at'] },
+  };
+  const crud = p.match(/^\/api\/([a-z-]+)(?:\/(\d+))?$/);
+  if (crud && TABLES[crud[1]]) {
+    const spec = TABLES[crud[1]];
+    const table = spec.table || crud[1];
+    if (!requireDb(res)) return;
+    const id = crud[2];
+    const tid = req.session.tenantId;
+    try {
+      if (method === 'GET' && !id) {
+        const rawLimit = Number(url.searchParams.get('limit') || 100);
+        const limit = Number.isFinite(rawLimit) ? Math.min(200, Math.max(1, rawLimit)) : 100;
+        const r = await query(`SELECT ${spec.read.join(',')} FROM ${table} WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT $2`, [tid, limit]);
+        return send(res, 200, r.rows);
+      }
+      if (method === 'GET' && id) {
+        if (!isInt(id)) return send(res, 400, { error: 'id inválido' });
+        const r = await query(`SELECT ${spec.read.join(',')} FROM ${table} WHERE id=$1 AND tenant_id=$2`, [id, tid]);
+        if (!r.rows.length) return send(res, 404, { error: 'Não encontrado' });
+        return send(res, 200, r.rows[0]);
+      }
+      if (method === 'POST') {
+        const body = await readJson(req);
+        const data = pick(body, spec.cols);
+        if (!Object.keys(data).length) return send(res, 400, { error: 'Nenhum campo válido' });
+        // Validações por recurso
+        if (table === 'products') {
+          if (!data.name || String(data.name).trim().length < 1) return send(res, 400, { error: 'Nome do produto obrigatório' });
+          if (data.price_cents !== undefined && (!Number.isInteger(data.price_cents) || data.price_cents < 0)) return send(res, 400, { error: 'Preço inválido (centavos, >= 0)' });
+          if (data.type !== undefined && !['physical', 'course', 'service', 'mentorship'].includes(data.type)) return send(res, 400, { error: 'Tipo inválido' });
+          if (data.image_url !== undefined && data.image_url !== null && data.image_url !== '' && !isHttpUrl(data.image_url)) return send(res, 400, { error: 'URL da imagem inválida — use http:// ou https://' });
+        }
+        if (table === 'affiliate_ids') {
+          if (!MARKETPLACES.includes(data.marketplace)) return send(res, 400, { error: 'Marketplace inválido' });
+          if (!data.affiliate_id || !String(data.affiliate_id).trim()) return send(res, 400, { error: 'ID de afiliado obrigatório' });
+        }
+        if (table === 'whatsapp_connections') {
+          const lim = await checkPlanLimit(req.session, 'connections');
+          if (lim) return send(res, 403, { error: lim });
+          if (!data.label || !String(data.label).trim()) return send(res, 400, { error: 'Nome da conexão obrigatório' });
+          if (data.status !== undefined && !['disconnected', 'connected', 'error'].includes(data.status)) return send(res, 400, { error: 'Status inválido' });
+        }
+        if (table === 'whatsapp_groups') {
+          const lim = await checkPlanLimit(req.session, 'groups');
+          if (lim) return send(res, 403, { error: lim });
+          if (!data.name || !String(data.name).trim()) return send(res, 400, { error: 'Nome do grupo obrigatório' });
+          if (data.connection_id !== undefined && !(await refBelongs('whatsapp_connections', data.connection_id, tid))) return send(res, 400, { error: 'Conexão não encontrada ou de outra conta' });
+          if (data.member_count !== undefined && (!Number.isInteger(data.member_count) || data.member_count < 0)) return send(res, 400, { error: 'Quantidade de membros inválida' });
+        }
+        if (table === 'resellers') {
+          const lim = await checkPlanLimit(req.session, 'resellers');
+          if (lim) return send(res, 403, { error: lim });
+          if (!data.name || !String(data.name).trim()) return send(res, 400, { error: 'Nome do revendedor obrigatório' });
+          if (data.email !== undefined && data.email !== null && data.email !== '' && !validEmail(data.email)) return send(res, 400, { error: 'E-mail inválido' });
+          if (data.whatsapp !== undefined && data.whatsapp !== null && data.whatsapp !== '') {
+            const w = digits(data.whatsapp);
+            if (w.length < 10 || w.length > 11) return send(res, 400, { error: 'WhatsApp inválido (10 ou 11 dígitos com DDD)' });
+            data.whatsapp = w;
+          }
+        }
+        const keys = Object.keys(data);
+        const vals = keys.map((k) => data[k]);
+        try {
+          const r = await query(`INSERT INTO ${table} (${keys.join(',')},tenant_id) VALUES (${keys.map((_, i) => '$' + (i + 1)).join(',')},$${keys.length + 1}) RETURNING ${spec.read.join(',')}`, [...vals, tid]);
+          return send(res, 201, r.rows[0]);
+        } catch (e) {
+          if (e && e.code === '23505') return send(res, 409, { error: 'Já existe um registro igual para este marketplace' });
+          throw e;
+        }
+      }
+      if ((method === 'PUT' || method === 'PATCH') && id) {
+        if (!isInt(id)) return send(res, 400, { error: 'id inválido' });
+        const body = await readJson(req);
+        const data = pick(body, spec.cols);
+        if (!Object.keys(data).length) return send(res, 400, { error: 'Nenhum campo válido' });
+        if (table === 'whatsapp_groups' && data.connection_id !== undefined && !(await refBelongs('whatsapp_connections', data.connection_id, tid))) return send(res, 400, { error: 'Conexão não encontrada ou de outra conta' });
+        if (table === 'affiliate_ids' && data.marketplace !== undefined && !MARKETPLACES.includes(data.marketplace)) return send(res, 400, { error: 'Marketplace inválido' });
+        const keys = Object.keys(data);
+        const vals = keys.map((k) => data[k]);
+        try {
+          const r = await query(`UPDATE ${table} SET ${keys.map((k, i) => k + '=$' + (i + 1)).join(',')} WHERE id=$${keys.length + 1} AND tenant_id=$${keys.length + 2} RETURNING ${spec.read.join(',')}`, [...vals, id, tid]);
+          if (!r.rows.length) return send(res, 404, { error: 'Não encontrado' });
+          return send(res, 200, r.rows[0]);
+        } catch (e) {
+          if (e && e.code === '23505') return send(res, 409, { error: 'Já existe um registro igual para este marketplace' });
+          throw e;
+        }
+      }
+      if (method === 'DELETE' && id) {
+        if (!isInt(id)) return send(res, 400, { error: 'id inválido' });
+        const r = await query(`DELETE FROM ${table} WHERE id=$1 AND tenant_id=$2 RETURNING id`, [id, tid]);
+        if (!r.rows.length) return send(res, 404, { error: 'Não encontrado' });
+        return send(res, 200, { deleted: true, id: Number(id) });
+      }
+      return send(res, 405, { error: 'Método não permitido' });
+    } catch (e) { return serverError(res, e); }
+  }
+
+  // --- Fila de envios ---
+  if (p === '/api/queue' && method === 'GET') {
+    if (!requireDb(res)) return;
+    try {
+      const status = url.searchParams.get('status');
+      const where = ['tenant_id=$1'];
+      const params = [req.session.tenantId];
+      if (status && ['queued', 'sent', 'failed', 'skipped', 'cancelled'].includes(status)) { where.push('status=$2'); params.push(status); }
+      const r = await query(`SELECT id, group_id, post_id, content, link_url, scheduled_at, interval_minutes, priority, status, sent_at, last_error, created_at FROM queue_items WHERE ${where.join(' AND ')} ORDER BY priority DESC, scheduled_at ASC LIMIT 200`, params);
+      return send(res, 200, r.rows);
+    } catch (e) { return serverError(res, e); }
+  }
+  if (p === '/api/queue' && method === 'POST') {
+    if (!requireDb(res)) return;
+    try {
+      const body = await readJson(req);
+      const groupId = body.group_id;
+      const content = typeof body.content === 'string' ? body.content.trim() : '';
+      const interval = body.interval_minutes === undefined ? 5 : Number(body.interval_minutes);
+      if (!isInt(groupId) || !(await refBelongs('whatsapp_groups', groupId, req.session.tenantId))) return send(res, 400, { error: 'Grupo não encontrado ou de outra conta' });
+      if (body.post_id !== undefined && body.post_id !== null && !(await refBelongs('posts', body.post_id, req.session.tenantId))) return send(res, 400, { error: 'Post não encontrado ou de outra conta' });
+      if (content.length < 1 || content.length > 4000) return send(res, 400, { error: 'Conteúdo inválido (1 a 4000 caracteres)' });
+      if (!Number.isInteger(interval) || interval < 1 || interval > 30) return send(res, 400, { error: 'Intervalo inválido (1 a 30 minutos)' });
+      if (body.link_url !== undefined && body.link_url !== null && body.link_url !== '' && !isHttpUrl(body.link_url)) return send(res, 400, { error: 'URL do link inválida — use http:// ou https://' });
+      let scheduled = new Date();
+      if (body.scheduled_at) { const d = new Date(body.scheduled_at); if (!Number.isNaN(d.getTime())) scheduled = d; }
+      const r = await query('INSERT INTO queue_items (tenant_id, group_id, post_id, content, link_url, scheduled_at, interval_minutes, priority) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id, group_id, post_id, content, link_url, scheduled_at, interval_minutes, priority, status, sent_at, created_at',
+        [req.session.tenantId, groupId, body.post_id || null, content, body.link_url || null, scheduled, interval, body.priority === 1 ? 1 : 0]);
+      return send(res, 201, r.rows[0]);
+    } catch (e) { return serverError(res, e); }
+  }
+  // Fura-fila: a oferta urgente passa na frente (priority=1), sem descartar as outras.
+  const furaMatch = p.match(/^\/api\/queue\/(\d+)\/fura-fila$/);
+  if (furaMatch && method === 'POST') {
+    if (!requireDb(res)) return;
+    try {
+      const r = await query("UPDATE queue_items SET priority=1 WHERE id=$1 AND tenant_id=$2 AND status='queued' RETURNING id, priority, status", [furaMatch[1], req.session.tenantId]);
+      if (!r.rows.length) return send(res, 404, { error: 'Item não encontrado ou já processado' });
+      return send(res, 200, r.rows[0]);
+    } catch (e) { return serverError(res, e); }
+  }
+  const cancelMatch = p.match(/^\/api\/queue\/(\d+)\/cancel$/);
+  if (cancelMatch && method === 'POST') {
+    if (!requireDb(res)) return;
+    try {
+      const r = await query("UPDATE queue_items SET status='cancelled' WHERE id=$1 AND tenant_id=$2 AND status='queued' RETURNING id, status", [cancelMatch[1], req.session.tenantId]);
+      if (!r.rows.length) return send(res, 404, { error: 'Item não encontrado ou já processado' });
+      return send(res, 200, r.rows[0]);
+    } catch (e) { return serverError(res, e); }
+  }
+
+  // --- Posts (lista) ---
+  if (p === '/api/posts' && method === 'GET') {
+    if (!requireDb(res)) return;
+    try {
+      const r = await query('SELECT id, kind, title, content, product_id, marketplace, link_url, tone, ai_generated, status, created_at FROM posts WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 100', [req.session.tenantId]);
+      return send(res, 200, r.rows);
+    } catch (e) { return serverError(res, e); }
+  }
+  // --- Links de pagamento (lista) ---
+  if (p === '/api/payment-links' && method === 'GET') {
+    if (!requireDb(res)) return;
+    try {
+      const r = await query('SELECT id, seller_user_id, product_name, amount_cents, method, installments, type, tone, manual_url, status, provider, zoop_ref, zoop_url, ref_code, created_at FROM payment_links WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 100', [req.session.tenantId]);
+      return send(res, 200, r.rows);
+    } catch (e) { return serverError(res, e); }
+  }
+
+  // --- Gerar post (IA do cliente ou fallback local honesto) ---
+  if (p === '/api/posts/generate' && method === 'POST') {
+    if (!requireDb(res)) return;
+    try {
+      const body = await readJson(req);
+      const kind = String(body.kind || '');
+      if (!['affiliate', 'shop', 'payment'].includes(kind)) return send(res, 400, { error: 'Tipo de post inválido (affiliate, shop ou payment)' });
+      const tone = ['urgent', 'friendly', 'professional'].includes(body.tone) ? body.tone : 'friendly';
+      const tonePt = { urgent: 'Urgente', friendly: 'Amigável', professional: 'Profissional' }[tone];
+      let product = null;
+      if (body.product_id !== undefined && body.product_id !== null) {
+        if (!isInt(body.product_id)) return send(res, 400, { error: 'product_id inválido' });
+        const pr = await query('SELECT id, name, price_cents, type FROM products WHERE id=$1 AND tenant_id=$2', [body.product_id, req.session.tenantId]);
+        if (!pr.rows.length) return send(res, 400, { error: 'Produto não encontrado ou de outra conta' });
+        product = pr.rows[0];
+      }
+      const productName = product ? product.name : (typeof body.product_name === 'string' ? body.product_name.trim() : '');
+      const amountCents = product ? product.price_cents : (Number.isInteger(body.amount_cents) ? body.amount_cents : null);
+      if (!productName) return send(res, 400, { error: 'Informe o produto (product_id ou product_name)' });
+      if (amountCents === null || amountCents < 0) return send(res, 400, { error: 'Valor inválido' });
+      const priceStr = 'R$ ' + (amountCents / 100).toFixed(2).replace('.', ',');
+      const link = typeof body.link === 'string' && body.link.trim() ? body.link.trim() : (typeof body.link_url === 'string' ? body.link_url.trim() : '');
+      if (link && !isHttpUrl(link)) return send(res, 400, { error: 'URL do link inválida — use http:// ou https://' });
+      const marketplace = typeof body.marketplace === 'string' ? body.marketplace : null;
+      if (marketplace && !MARKETPLACES.includes(marketplace)) return send(res, 400, { error: 'Marketplace inválido' });
+      const vars = {
+        produto: productName, preco: priceStr, marketplace: marketplace || '',
+        link: link || '', subid: typeof body.subid === 'string' ? body.subid : '',
+        tom: tonePt, tipo: product ? product.type : (body.type || 'physical'),
+        forma: body.method || '', parcelas: body.installments ? String(body.installments) + 'x' : '',
+        oferta_original: typeof body.oferta_original === 'string' ? body.oferta_original : '',
+      };
+      const promptKey = PROMPT_BY_KIND[kind];
+      const pr = await query('SELECT system_prompt FROM ai_prompts WHERE key=$1', [promptKey]);
+      const systemPrompt = pr.rows.length ? pr.rows[0].system_prompt : '';
+      const userText = Object.entries(vars).filter(([, v]) => v !== '').map(([k, v]) => k + ': ' + v).join('\n');
+      let content = null; let aiUsed = false;
+      const conn = await query('SELECT provider, model, base_url, api_key_encrypted, api_key_iv, api_key_tag FROM ai_connections WHERE tenant_id=$1', [req.session.tenantId]);
+      if (conn.rows.length && conn.rows[0].api_key_encrypted) {
+        try {
+          const apiKey = decryptSecret(conn.rows[0].api_key_encrypted, conn.rows[0].api_key_iv, conn.rows[0].api_key_tag);
+          content = await callAiProvider(conn.rows[0], apiKey, fillPrompt(systemPrompt, vars), userText, 30000);
+          aiUsed = true;
+        } catch (e) {
+          console.error('[ia] falha ao gerar com a conexão do cliente:', e && e.message ? e.message : e);
+          return send(res, 502, { error: 'Falha ao chamar a IA do cliente — confira a conexão em /api/ai/connection e tente novamente' });
+        }
+      }
+      if (!aiUsed) {
+        // Sem conexão de IA: modelo local fixo. A resposta diz fallback:true.
+        content = templatePost(kind, { produto: productName, preco: priceStr, link, tom: tone, parcelas: vars.parcelas ? 'ou ' + vars.parcelas + ' de R$ ' + (amountCents / (Number(body.installments) || 1) / 100).toFixed(2).replace('.', ',') : '' });
+      }
+      const title = productName.slice(0, 120);
+      const ins = await query('INSERT INTO posts (tenant_id, kind, title, content, product_id, marketplace, link_url, tone, ai_generated, status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id, kind, title, content, product_id, marketplace, link_url, tone, ai_generated, status, created_at',
+        [req.session.tenantId, kind, title, content, product ? product.id : null, marketplace, link || null, tone, aiUsed, 'draft']);
+      return send(res, 201, Object.assign({}, ins.rows[0], { ai: aiUsed, fallback: !aiUsed, note: aiUsed ? undefined : 'Sem conexão de IA configurada — texto gerado pelo modelo local (não é IA). Conecte sua IA em /api/ai/connection.' }));
+    } catch (e) { return serverError(res, e); }
+  }
+
+  // --- Conexão de IA do cliente (BYOK) ---
+  if (p === '/api/ai/connection' && method === 'GET') {
+    if (!requireDb(res)) return;
+    try {
+      const r = await query('SELECT provider, model, base_url, api_key_encrypted IS NOT NULL AS configured, updated_at FROM ai_connections WHERE tenant_id=$1', [req.session.tenantId]);
+      if (!r.rows.length) return send(res, 200, { configured: false, provider: 'openai-compatible', model: 'gpt-4o-mini', base_url: 'https://api.openai.com/v1' });
+      return send(res, 200, r.rows[0]); // a chave NUNCA é devolvida
+    } catch (e) { return serverError(res, e); }
+  }
+  if (p === '/api/ai/connection' && (method === 'PUT' || method === 'POST')) {
+    if (!requireDb(res)) return;
+    try {
+      const body = await readJson(req);
+      const provider = typeof body.provider === 'string' && body.provider.trim() ? body.provider.trim().slice(0, 64) : 'openai-compatible';
+      const model = typeof body.model === 'string' && body.model.trim() ? body.model.trim().slice(0, 128) : 'gpt-4o-mini';
+      const baseUrl = typeof body.base_url === 'string' && body.base_url.trim() ? body.base_url.trim() : 'https://api.openai.com/v1';
+      if (!isHttpUrl(baseUrl)) return send(res, 400, { error: 'base_url inválida — use http:// ou https://' });
+      const cur = await query('SELECT api_key_encrypted, api_key_iv, api_key_tag FROM ai_connections WHERE tenant_id=$1', [req.session.tenantId]);
+      let enc = cur.rows.length ? cur.rows[0].api_key_encrypted : null;
+      let iv = cur.rows.length ? cur.rows[0].api_key_iv : null;
+      let tag = cur.rows.length ? cur.rows[0].api_key_tag : null;
+      if (body.api_key !== undefined && body.api_key !== null && String(body.api_key).trim() !== '') {
+        if (!encryptionKey()) return send(res, 400, { error: 'ENCRYPTION_KEY não configurado no servidor — não é possível guardar a chave de IA com segurança' });
+        const e = encryptSecret(String(body.api_key).trim());
+        enc = e.enc; iv = e.iv; tag = e.tag;
+      }
+      await query(
+        'INSERT INTO ai_connections (tenant_id, provider, model, base_url, api_key_encrypted, api_key_iv, api_key_tag, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,now())' +
+        ' ON CONFLICT (tenant_id) DO UPDATE SET provider=EXCLUDED.provider, model=EXCLUDED.model, base_url=EXCLUDED.base_url, api_key_encrypted=EXCLUDED.api_key_encrypted, api_key_iv=EXCLUDED.api_key_iv, api_key_tag=EXCLUDED.api_key_tag, updated_at=now()',
+        [req.session.tenantId, provider, model, baseUrl, enc, iv, tag]);
+      return send(res, 200, { saved: true, configured: !!enc, provider, model, base_url: baseUrl });
+    } catch (e) { return serverError(res, e); }
+  }
+  if (p === '/api/ai/connection' && method === 'DELETE') {
+    if (!requireDb(res)) return;
+    try {
+      await query('DELETE FROM ai_connections WHERE tenant_id=$1', [req.session.tenantId]);
+      return send(res, 200, { deleted: true, configured: false });
+    } catch (e) { return serverError(res, e); }
+  }
+  if (p === '/api/ai/connection/test' && method === 'POST') {
+    if (!requireDb(res)) return;
+    try {
+      const r = await query('SELECT provider, model, base_url, api_key_encrypted, api_key_iv, api_key_tag FROM ai_connections WHERE tenant_id=$1', [req.session.tenantId]);
+      if (!r.rows.length || !r.rows[0].api_key_encrypted) return send(res, 400, { error: 'Nenhuma conexão de IA configurada' });
+      let apiKey;
+      try { apiKey = decryptSecret(r.rows[0].api_key_encrypted, r.rows[0].api_key_iv, r.rows[0].api_key_tag); }
+      catch (e) { return send(res, 500, { error: 'Não foi possível descriptografar a chave — confira ENCRYPTION_KEY no servidor' }); }
+      const out = await callAiProvider(r.rows[0], apiKey, 'Você é um assistente que responde de forma curta.', 'Responda apenas: ok', 15000);
+      return send(res, 200, { ok: true, model: r.rows[0].model, reply: out.slice(0, 200) });
+    } catch (e) {
+      console.error('[ia] teste falhou:', e && e.message ? e.message : e);
+      return send(res, 502, { error: 'Falha ao chamar o provedor de IA — confira provedor, modelo, base_url e chave' });
+    }
+  }
+  // --- Prompts pré-programados ---
+  if (p === '/api/ai/prompts' && method === 'GET') {
+    if (!requireDb(res)) return;
+    try {
+      const r = await query('SELECT key, name, system_prompt, variables, is_default, updated_at FROM ai_prompts ORDER BY key');
+      return send(res, 200, r.rows);
+    } catch (e) { return serverError(res, e); }
+  }
+  const promptMatch = p.match(/^\/api\/ai\/prompts\/([a-z_]+)$/);
+  if (promptMatch && (method === 'PUT' || method === 'PATCH')) {
+    if (!requireDb(res)) return;
+    if (req.session.role !== 'owner' && !req.session.is_admin) return send(res, 403, { error: 'Só o dono da conta pode editar os prompts' });
+    try {
+      const body = await readJson(req);
+      const sys = typeof body.system_prompt === 'string' ? body.system_prompt.trim() : '';
+      if (sys.length < 10 || sys.length > 8000) return send(res, 400, { error: 'Prompt inválido (10 a 8000 caracteres)' });
+      const r = await query('UPDATE ai_prompts SET system_prompt=$1, updated_at=now() WHERE key=$2 RETURNING key, name, system_prompt, variables, updated_at', [sys, promptMatch[1]]);
+      if (!r.rows.length) return send(res, 404, { error: 'Prompt não encontrado' });
+      return send(res, 200, r.rows[0]);
+    } catch (e) { return serverError(res, e); }
+  }
+
+  // --- Link de pagamento: PLACEHOLDER MANUAL ---
+  // Zoop subagent integration point — o subagent de pagamentos está
+  // ESTACIONADO e será formulado depois. Quando isso acontecer, implemente
+  // aqui a chamada ao Zoop (zoop/create): receba product_name/amount_cents/
+  // method/installments, crie a cobrança no Zoop, grave zoop_ref e zoop_url
+  // e devolva status 'active' com a URL real. Mantenha o fallback manual
+  // (manual_url) para quem já tem link próprio. NUNCA gere URL falsa.
+  if (p === '/api/payment-links' && method === 'POST') {
+    if (!requireDb(res)) return;
+    try {
+      const body = await readJson(req);
+      const productName = typeof body.product_name === 'string' ? body.product_name.trim() : '';
+      const amountCents = Number(body.amount_cents);
+      const methodPay = String(body.method || '');
+      const installments = body.installments === undefined ? 1 : Number(body.installments);
+      const type = ['physical', 'course', 'service', 'mentorship'].includes(body.type) ? body.type : 'physical';
+      const tone = ['urgent', 'friendly', 'professional'].includes(body.tone) ? body.tone : 'friendly';
+      if (productName.length < 1 || productName.length > 120) return send(res, 400, { error: 'Nome do produto obrigatório (1 a 120 caracteres)' });
+      if (!Number.isInteger(amountCents) || amountCents <= 0) return send(res, 400, { error: 'Valor inválido (centavos, maior que zero)' });
+      if (!['pix', 'link', 'boleto'].includes(methodPay)) return send(res, 400, { error: 'Forma de pagamento inválida (pix, link ou boleto)' });
+      if (!Number.isInteger(installments) || installments < 1 || installments > 21) return send(res, 400, { error: 'Parcelas inválidas (1 a 21)' });
+      if (methodPay === 'pix' && installments !== 1) return send(res, 400, { error: 'PIX é à vista (1 parcela)' });
+      const manualUrl = typeof body.manual_url === 'string' && body.manual_url.trim() ? body.manual_url.trim() : null;
+      if (manualUrl && !isHttpUrl(manualUrl)) return send(res, 400, { error: 'URL manual inválida — use http:// ou https://' });
+      const refCode = crypto.randomBytes(3).toString('hex').toUpperCase();
+      const status = manualUrl ? 'active' : 'awaiting_manual_link';
+      const r = await query(
+        "INSERT INTO payment_links (tenant_id, seller_user_id, product_name, amount_cents, method, installments, type, tone, manual_url, status, provider, ref_code) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'manual',$11) RETURNING id, seller_user_id, product_name, amount_cents, method, installments, type, tone, manual_url, status, provider, zoop_ref, zoop_url, ref_code, created_at",
+        [req.session.tenantId, body.seller_user_id || req.session.userId, productName, amountCents, methodPay, installments, type, tone, manualUrl, status, refCode]);
+      return send(res, 201, Object.assign({}, r.rows[0], {
+        url: manualUrl,
+        payment_provider_connected: false,
+        note: manualUrl
+          ? 'Link manual registrado. O provedor de pagamento (Zoop) ainda não está conectado.'
+          : 'Link registrado aguardando o link manual. O provedor de pagamento (Zoop) ainda não está conectado — nenhum link foi gerado automaticamente.',
+      }));
+    } catch (e) { return serverError(res, e); }
+  }
+  const payLinkMatch = p.match(/^\/api\/payment-links\/(\d+)$/);
+  if (payLinkMatch && method === 'DELETE') {
+    if (!requireDb(res)) return;
+    try {
+      const r = await query("DELETE FROM payment_links WHERE id=$1 AND tenant_id=$2 RETURNING id", [payLinkMatch[1], req.session.tenantId]);
+      if (!r.rows.length) return send(res, 404, { error: 'Link não encontrado' });
+      return send(res, 200, { deleted: true, id: Number(payLinkMatch[1]) });
+    } catch (e) { return serverError(res, e); }
+  }
+  // --- Vitrine (configuração do tenant) ---
+  if (p === '/api/vitrine' && method === 'GET') {
+    if (!requireDb(res)) return;
+    try {
+      const r = await query('SELECT id, title, slug, active FROM vitrine_settings WHERE tenant_id=$1', [req.session.tenantId]);
+      return send(res, 200, r.rows[0] || null);
+    } catch (e) { return serverError(res, e); }
+  }
+  if (p === '/api/vitrine' && (method === 'PUT' || method === 'POST')) {
+    if (!requireDb(res)) return;
+    try {
+      const body = await readJson(req);
+      const title = typeof body.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 120) : 'Minha vitrine';
+      const slug = slugify(body.slug || title);
+      const active = body.active === undefined ? true : !!body.active;
+      const r = await query(
+        'INSERT INTO vitrine_settings (tenant_id, title, slug, active) VALUES ($1,$2,$3,$4) ON CONFLICT (tenant_id) DO UPDATE SET title=EXCLUDED.title, slug=EXCLUDED.slug, active=EXCLUDED.active RETURNING id, title, slug, active',
+        [req.session.tenantId, title, slug, active]);
+      return send(res, 200, r.rows[0]);
+    } catch (e) {
+      if (e && e.code === '23505') return send(res, 409, { error: 'Este endereço de vitrine (slug) já está em uso' });
+      return serverError(res, e);
+    }
+  }
+
+  // --- Arquivos estáticos (front) ---
+  if (method === 'GET') {
+    let rawPath;
+    try { rawPath = decodeURIComponent(p); } catch (e) { return send(res, 400, { error: 'URL inválida' }); }
+    let filePath = path.join(PUBLIC_DIR, rawPath === '/' ? 'index.html' : rawPath);
+    if (!filePath.startsWith(PUBLIC_DIR)) return send(res, 403, { error: 'Proibido' });
+    if (fs.existsSync(filePath) && fs.statSync(filePath).isDirectory()) filePath = path.join(filePath, 'index.html');
+    if (!fs.existsSync(filePath)) return send(res, 404, 'Não encontrado', 'text');
+    const ext = path.extname(filePath).toLowerCase();
+    const mime = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml' }[ext] || 'application/octet-stream';
+    res.writeHead(200, { 'Content-Type': mime });
+    return fs.createReadStream(filePath).pipe(res);
+  }
+  return send(res, 404, { error: 'Não encontrado' });
+}
+
+// ---------- Worker da fila (a cada 60s) ----------
+// Respeita o horário de funcionamento do tenant e o intervalo entre envios
+// de cada grupo. Envia SÓ via WHATSAPP_PROVIDER_URL; sem ele, os itens ficam
+// em "queued" e nada é marcado como enviado.
+let workerRunning = false;
+let providerWarnedAt = 0;
+async function runQueueWorker() {
+  if (workerRunning || !pool) return;
+  workerRunning = true;
+  try {
+    if (!WHATSAPP_PROVIDER_URL) {
+      if (Date.now() - providerWarnedAt > 60 * 60 * 1000) {
+        console.warn('[fila] WHATSAPP_PROVIDER_URL não configurado — itens da fila seguem em "queued", nada é marcado como enviado.');
+        providerWarnedAt = Date.now();
+      }
+      return;
+    }
+    const due = await query("SELECT q.*, g.group_jid, t.operating_days, t.operating_start, t.operating_end FROM queue_items q JOIN tenants t ON t.id=q.tenant_id LEFT JOIN whatsapp_groups g ON g.id=q.group_id WHERE q.status='queued' AND q.scheduled_at <= now() ORDER BY q.priority DESC, q.scheduled_at ASC LIMIT 20");
+    for (const item of due.rows) {
+      const now = new Date();
+      const days = String(item.operating_days || '1,2,3,4,5').split(',').map(Number);
+      if (!days.includes(now.getDay())) { await query("UPDATE queue_items SET status='skipped' WHERE id=$1", [item.id]); continue; }
+      const hhmm = now.toTimeString().slice(0, 5);
+      const start = String(item.operating_start).slice(0, 5);
+      const end = String(item.operating_end).slice(0, 5);
+      if (hhmm < start || hhmm >= end) continue; // fora do horário: tenta na próxima volta
+      const last = await query("SELECT sent_at FROM queue_items WHERE group_id=$1 AND status='sent' ORDER BY sent_at DESC LIMIT 1", [item.group_id]);
+      if (last.rows.length && last.rows[0].sent_at) {
+        const gapMin = (Date.now() - new Date(last.rows[0].sent_at).getTime()) / 60000;
+        if (gapMin < item.interval_minutes) {
+          const next = new Date(new Date(last.rows[0].sent_at).getTime() + item.interval_minutes * 60000);
+          await query('UPDATE queue_items SET scheduled_at=$1 WHERE id=$2', [next, item.id]);
+          continue;
+        }
+      }
+      try {
+        const payload = JSON.stringify({ group_jid: item.group_jid || null, group_id: item.group_id, content: item.content, link_url: item.link_url });
+        const ok = await new Promise((resolve) => {
+          const u = new URL(WHATSAPP_PROVIDER_URL + '/send');
+          const lib = u.protocol === 'http:' ? http : https;
+          const pr = lib.request(u, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload), ...(WHATSAPP_PROVIDER_TOKEN ? { Authorization: 'Bearer ' + WHATSAPP_PROVIDER_TOKEN } : {}) }, timeout: 15000 }, (rs) => {
+            rs.resume();
+            rs.on('end', () => resolve(rs.statusCode >= 200 && rs.statusCode < 300));
+          });
+          pr.on('timeout', () => { pr.destroy(); resolve(false); });
+          pr.on('error', () => resolve(false));
+          pr.write(payload); pr.end();
+        });
+        if (ok) {
+          await query("UPDATE queue_items SET status='sent', sent_at=now() WHERE id=$1", [item.id]);
+          if (item.post_id) await query("UPDATE posts SET status='sent' WHERE id=$1", [item.post_id]);
+        } else {
+          await query("UPDATE queue_items SET status='failed', last_error='Provedor de WhatsApp não confirmou o envio' WHERE id=$1", [item.id]);
+        }
+      } catch (e) {
+        console.error('[fila] erro ao enviar item', item.id, e && e.message ? e.message : e);
+        await query("UPDATE queue_items SET status='failed', last_error='Erro interno ao enviar' WHERE id=$1", [item.id]);
+      }
+    }
+  } catch (e) {
+    console.error('[fila] erro do worker:', e && e.message ? e.message : e);
+  } finally { workerRunning = false; }
+}
+
+const server = http.createServer((req, res) => {
+  handle(req, res).catch((e) => serverError(res, e));
+});
+server.timeout = 30000;
+server.headersTimeout = 10000;
+server.listen(PORT, HOST, () => {
+  console.log(`Multi Divulgadora ouvindo em http://${HOST}:${PORT} (banco: ${pool ? 'configurado' : 'não configurado — /api/health e /api/plans funcionam sem ele'})`);
+  setInterval(runQueueWorker, 60 * 1000);
+});

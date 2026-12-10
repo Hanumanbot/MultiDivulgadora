@@ -1,0 +1,225 @@
+-- Multi Divulgadora — esquema Postgres 16
+-- Rode na primeira subida: psql "$DATABASE_URL" -f db/init.sql
+-- (o docker-compose já monta este arquivo em /docker-entrypoint-initdb.d)
+-- Login com Google + multi-tenant: 1 conta Google = 1 tenant (conta).
+-- Planos são estáticos no código (server/index.js, PLANS) — não há tabela plans.
+-- Link de pagamento: provider 'manual' por enquanto; a integração Zoop
+-- (subagent) está estacionada e entra depois em POST /api/payment-links.
+CREATE TABLE IF NOT EXISTS tenants (
+  id SERIAL PRIMARY KEY,
+  name TEXT NOT NULL,
+  slug TEXT UNIQUE,
+  owner_user_id INTEGER,
+  plan TEXT NOT NULL DEFAULT 'free' CHECK (plan IN ('free','ini','pro','cre','emp')),
+  billing_period TEXT NOT NULL DEFAULT 'monthly' CHECK (billing_period IN ('monthly','annual')),
+  operating_days TEXT NOT NULL DEFAULT '1,2,3,4,5',
+  operating_start TIME NOT NULL DEFAULT '09:00',
+  operating_end TIME NOT NULL DEFAULT '18:00',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS users (
+  id SERIAL PRIMARY KEY,
+  tenant_id INTEGER REFERENCES tenants(id) ON DELETE CASCADE,
+  google_sub TEXT UNIQUE,
+  email TEXT UNIQUE,
+  name TEXT,
+  picture TEXT,
+  phone TEXT,
+  role TEXT NOT NULL DEFAULT 'owner' CHECK (role IN ('owner','reseller','admin')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS sessions (
+  id SERIAL PRIMARY KEY,
+  token_hash TEXT UNIQUE,
+  user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  tenant_id INTEGER REFERENCES tenants(id) ON DELETE CASCADE,
+  expires_at TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_token_hash ON sessions(token_hash);
+CREATE INDEX IF NOT EXISTS idx_users_tenant ON users(tenant_id);
+
+-- Leads da home (formulário público, sem tenant — viram conta depois)
+CREATE TABLE IF NOT EXISTS leads (
+  id SERIAL PRIMARY KEY,
+  name TEXT NOT NULL,
+  email TEXT NOT NULL,
+  whatsapp TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'home',
+  status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new','contacted','converted')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_leads_email ON leads(email);
+
+CREATE TABLE IF NOT EXISTS products (
+  id SERIAL PRIMARY KEY,
+  tenant_id INTEGER REFERENCES tenants(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  description TEXT,
+  price_cents INTEGER NOT NULL DEFAULT 0 CHECK (price_cents >= 0),
+  type TEXT NOT NULL DEFAULT 'physical' CHECK (type IN ('physical','course','service','mentorship')),
+  image_url TEXT,
+  active BOOLEAN NOT NULL DEFAULT true,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS affiliate_ids (
+  id SERIAL PRIMARY KEY,
+  tenant_id INTEGER REFERENCES tenants(id) ON DELETE CASCADE,
+  marketplace TEXT NOT NULL CHECK (marketplace IN ('shopee','amazon','magalu','mercado_livre','tiktok_shop','shein','natura','avon')),
+  affiliate_id TEXT NOT NULL,
+  sub_id TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (tenant_id, marketplace)
+);
+CREATE TABLE IF NOT EXISTS whatsapp_connections (
+  id SERIAL PRIMARY KEY,
+  tenant_id INTEGER REFERENCES tenants(id) ON DELETE CASCADE,
+  label TEXT NOT NULL,
+  phone TEXT,
+  provider TEXT NOT NULL DEFAULT 'evolution',
+  status TEXT NOT NULL DEFAULT 'disconnected' CHECK (status IN ('disconnected','connected','error')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS whatsapp_groups (
+  id SERIAL PRIMARY KEY,
+  tenant_id INTEGER REFERENCES tenants(id) ON DELETE CASCADE,
+  connection_id INTEGER REFERENCES whatsapp_connections(id) ON DELETE SET NULL,
+  name TEXT NOT NULL,
+  group_jid TEXT,
+  niche TEXT,
+  member_count INTEGER NOT NULL DEFAULT 0 CHECK (member_count >= 0),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS posts (
+  id SERIAL PRIMARY KEY,
+  tenant_id INTEGER REFERENCES tenants(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('affiliate','shop','payment')),
+  title TEXT,
+  content TEXT NOT NULL,
+  product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
+  marketplace TEXT,
+  link_url TEXT,
+  tone TEXT NOT NULL DEFAULT 'friendly' CHECK (tone IN ('urgent','friendly','professional')),
+  ai_generated BOOLEAN NOT NULL DEFAULT false,
+  status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','queued','sent')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS queue_items (
+  id SERIAL PRIMARY KEY,
+  tenant_id INTEGER REFERENCES tenants(id) ON DELETE CASCADE,
+  group_id INTEGER REFERENCES whatsapp_groups(id) ON DELETE CASCADE,
+  post_id INTEGER REFERENCES posts(id) ON DELETE SET NULL,
+  content TEXT NOT NULL,
+  link_url TEXT,
+  scheduled_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  interval_minutes INTEGER NOT NULL DEFAULT 5 CHECK (interval_minutes BETWEEN 1 AND 30),
+  priority INTEGER NOT NULL DEFAULT 0 CHECK (priority IN (0,1)),
+  status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','sent','failed','skipped','cancelled')),
+  sent_at TIMESTAMPTZ,
+  last_error TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_queue_due ON queue_items(status, scheduled_at, priority);
+
+-- Conexão de IA do cliente (BYOK). A chave NUNCA é devolvida pela API nem
+-- aparece em log: fica cifrada (AES-256-GCM) em api_key_encrypted/iv/tag.
+CREATE TABLE IF NOT EXISTS ai_connections (
+  id SERIAL PRIMARY KEY,
+  tenant_id INTEGER REFERENCES tenants(id) ON DELETE CASCADE UNIQUE,
+  provider TEXT NOT NULL DEFAULT 'openai-compatible',
+  model TEXT NOT NULL DEFAULT 'gpt-4o-mini',
+  base_url TEXT NOT NULL DEFAULT 'https://api.openai.com/v1',
+  api_key_encrypted TEXT,
+  api_key_iv TEXT,
+  api_key_tag TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- Prompts pré-programados da plataforma (globais, não por tenant).
+-- O backend chama a IA do cliente com um destes prompts + variáveis.
+CREATE TABLE IF NOT EXISTS ai_prompts (
+  id SERIAL PRIMARY KEY,
+  key TEXT UNIQUE NOT NULL,
+  name TEXT NOT NULL,
+  system_prompt TEXT NOT NULL,
+  variables JSONB NOT NULL DEFAULT '[]'::jsonb,
+  is_default BOOLEAN NOT NULL DEFAULT true,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Link de pagamento — PLACEHOLDER MANUAL por enquanto.
+-- provider 'manual': o dono cola o próprio link (manual_url) ou deixa
+-- aguardando (status awaiting_manual_link). zoop_ref/zoop_url ficam para
+-- quando a integração com o subagent Zoop for formulada (ver README).
+CREATE TABLE IF NOT EXISTS payment_links (
+  id SERIAL PRIMARY KEY,
+  tenant_id INTEGER REFERENCES tenants(id) ON DELETE CASCADE,
+  seller_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  product_name TEXT NOT NULL,
+  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+  method TEXT NOT NULL CHECK (method IN ('pix','link','boleto')),
+  installments INTEGER NOT NULL DEFAULT 1 CHECK (installments BETWEEN 1 AND 21),
+  type TEXT NOT NULL DEFAULT 'physical' CHECK (type IN ('physical','course','service','mentorship')),
+  tone TEXT NOT NULL DEFAULT 'friendly' CHECK (tone IN ('urgent','friendly','professional')),
+  manual_url TEXT,
+  status TEXT NOT NULL DEFAULT 'awaiting_manual_link' CHECK (status IN ('awaiting_manual_link','active','paid','cancelled')),
+  provider TEXT NOT NULL DEFAULT 'manual',
+  zoop_ref TEXT,
+  zoop_url TEXT,
+  ref_code TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS resellers (
+  id SERIAL PRIMARY KEY,
+  tenant_id INTEGER REFERENCES tenants(id) ON DELETE CASCADE,
+  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  name TEXT NOT NULL,
+  email TEXT,
+  whatsapp TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS vitrine_settings (
+  id SERIAL PRIMARY KEY,
+  tenant_id INTEGER REFERENCES tenants(id) ON DELETE CASCADE UNIQUE,
+  title TEXT NOT NULL DEFAULT 'Minha vitrine',
+  slug TEXT UNIQUE NOT NULL,
+  active BOOLEAN NOT NULL DEFAULT true,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_products_tenant ON products(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_affiliate_tenant ON affiliate_ids(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_connections_tenant ON whatsapp_connections(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_groups_tenant ON whatsapp_groups(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_posts_tenant ON posts(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_queue_tenant ON queue_items(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_payment_links_tenant ON payment_links(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_resellers_tenant ON resellers(tenant_id);
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_tenants_owner_user') THEN
+    ALTER TABLE tenants ADD CONSTRAINT fk_tenants_owner_user
+      FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE SET NULL;
+  END IF;
+END $$;
+
+-- Prompts pré-programados (seed). Variáveis entre {{chaves}} são preenchidas
+-- pelo backend com os dados do produto/oferta — nunca inventadas pela IA.
+INSERT INTO ai_prompts (key, name, system_prompt, variables) VALUES
+('post_afiliado', 'Post de afiliado',
+ 'Você escreve posts curtos de oferta para WhatsApp, em português brasileiro, para um afiliado de marketplace. Regras: use SOMENTE os dados fornecidos (produto, preço, marketplace, link de afiliado e SubID). Não invente preços, descontos, estoque ou prazos. Não crie falsa urgência sobre estoque, a não ser que o dado venha no pedido. Inclua o link de afiliado exatamente como fornecido, com o SubID. Termine com uma chamada para ação curta. Tom: {{tom}}.',
+ '["produto","preco","marketplace","link","subid","tom"]'::jsonb),
+('post_lojista', 'Post do lojista',
+ 'Você escreve posts curtos de oferta para WhatsApp, em português brasileiro, para um lojista que vende o próprio produto. Regras: use SOMENTE os dados fornecidos (produto, preço, tipo, link da vitrine ou de pagamento). Não invente preços, descontos, estoque ou prazos. Não crie falsa urgência sobre estoque, a não ser que o dado venha no pedido. Termine com uma chamada para ação curta. Tom: {{tom}}.',
+ '["produto","preco","tipo","link","tom"]'::jsonb),
+('mensagem_pagamento', 'Mensagem de pagamento',
+ 'Você escreve a mensagem de venda que acompanha um link de pagamento no WhatsApp, em português brasileiro. Regras: use SOMENTE os dados fornecidos (produto, preço, forma de pagamento, parcelas e link). Se for PIX, deixe claro que é à vista. Se for cartão ou boleto, mostre o parcelamento informado (até 21x) e o valor de cada parcela somente se ele for fornecido. Não invente valores, prazos ou condições. Tom: {{tom}}.',
+ '["produto","preco","forma","parcelas","link","tom"]'::jsonb),
+('chamada_persuasiva', 'Chamada persuasiva',
+ 'Você escreve UMA headline persuasiva (uma linha) e UMA chamada para ação curta para uma oferta de WhatsApp, em português brasileiro. Use SOMENTE os dados fornecidos (produto e preço). Não invente descontos, estoque ou prazos. Não use palavras como "últimas unidades" ou "acaba hoje" sem que isso venha no pedido. Tom: {{tom}}.',
+ '["produto","preco","tom"]'::jsonb),
+('reescrita_espelhamento', 'Reescrita de espelhamento',
+ 'Você reescreve uma oferta recebida de um grupo de ofertas, em português brasileiro, mantendo TODOS os fatos e preços originais e trocando apenas o link pelo link de afiliado fornecido ({{link}}). Não altere preços, não invente descontos e não adicione informações que não estavam na oferta original. Se a oferta original tiver cupom, mantenha-o. Tom: {{tom}}.',
+ '["oferta_original","link","tom"]'::jsonb)
+ON CONFLICT (key) DO NOTHING;

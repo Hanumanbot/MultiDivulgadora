@@ -1,0 +1,139 @@
+# Multi Divulgadora — Backend MVP
+
+**Foco (decidido 10/12/2026): Fase 1 é a solução para o lojista no WhatsApp** — produto próprio, link de pagamento, revendedores/representantes, post de IA para produto próprio, grupos e fila no WhatsApp. **Marketplaces/afiliados ficam para a Fase 2, depois**: IDs de afiliado, espelhamento, modo clone e SubID já existem no código/banco, mas não são prioridade e não devem ser evoluídos antes de fechar o fluxo do lojista.
+
+Automação de vendas no WhatsApp com IA para lojistas com revendedores e representantes (e, na Fase 2, afiliados de marketplaces). A plataforma escreve o post, coloca o link de afiliado ou de pagamento e envia para os grupos no horário escolhido.
+
+Stack (a mesma do 3D System): **Node 20 vanilla, só a dependência `pg`, HTTP nativo, Postgres 16, Docker Compose + nginx + certbot**. Sem frameworks.
+
+## O que é real e o que é placeholder (honesto)
+
+| Módulo | Estado no MVP |
+|---|---|
+| Cadastro da home (`POST /api/leads`) | Real — salva no Postgres |
+| Login Google + multi-tenant | Real — 1 conta Google = 1 tenant, sessão 30 dias, só o hash SHA-256 fica no banco |
+| Planos + limites (grupos, conexões, revendedores) | Real no servidor — `GET /api/plans`; troca de plano só grava o plano, **sem checkout e sem cobrança** |
+| Produtos, vitrine, revendedores | Real — fluxo do lojista (Fase 1) |
+| IDs de afiliado, espelhamento, modo clone, SubID | **Fase 2 — adiado**: tabelas/rotas existem, mas não são prioridade; não evoluir antes de fechar o fluxo do lojista |
+| Conexão de IA do cliente (BYOK) + prompts pré-programados | Real — a chave fica cifrada (AES-256-GCM); sem conexão, `POST /api/posts/generate` usa o modelo local e responde `fallback:true` (nunca finge que foi IA) |
+| WhatsApp: conexões, grupos, fila (intervalo 1–30 min, fura-fila, horário de funcionamento) | Real a fila; o envio depende de `WHATSAPP_PROVIDER_URL` — **sem ele, os itens ficam em `queued` e nada é marcado como enviado** |
+| Link de pagamento | **Placeholder manual** — `POST /api/payment-links` aceita `manual_url` (status `active`) ou fica `awaiting_manual_link`. Nenhum link é gerado automaticamente e nenhum link falso é inventado |
+
+### Zoop subagent — ponto de integração (estacionado)
+
+O subagent de pagamentos (Zoop) foi estacionado pelo Rodrigo em 10/12/2026 e será formulado depois. O ponto de integração é `POST /api/payment-links` em `server/index.js` (comentário `Zoop subagent integration point`): quando o subagent for formulado, implemente ali a criação da cobrança no Zoop, grave `zoop_ref`/`zoop_url` (colunas já existem) e devolva status `active` com a URL real — mantendo o fallback manual. O subagent também vai operar um número de WhatsApp; isso ainda precisa ser definido (número de cada cliente ou número central) antes de implementar o webhook de mensagens recebidas.
+
+## Planos
+
+| Plano | Preço | Grupos | Conexões | Revendedores |
+|---|---|---|---|---|
+| Free | R$ 0 | 1 | 1 | 0 |
+| Iniciante | R$ 59,90/mês | 1 | 1 | 0 |
+| Pro | R$ 89,90/mês | 5 | 2 | 5 |
+| Creators | R$ 149/mês | 15 | 3 | 20 |
+| Empresarial | a partir de R$ 300/mês | 25–300 | 5 | 100 |
+
+Anual: −20% no valor mensal. Garantia: 7 dias. Link de pagamento IA em todos os planos. Marketplaces: Shopee, Amazon, Magalu, Mercado Livre, TikTok Shop, Shein, Natura, Avon. Suporte: WhatsApp +55 (27) 99516-2500. Empresa: **Multihub · CNPJ 24.865.916/0001-72**.
+
+## Estrutura
+
+- `server/index.js` — API completa (único arquivo, como no 3D System)
+- `db/init.sql` — todas as tabelas + seed dos 5 prompts pré-programados
+- `public/index.html` — home ligada ao backend (cadastro → `/api/leads`, planos ← `/api/plans`, gerador de pagamento → `/api/payment-links`)
+- `public/login.html` — login com Google
+- `docker-compose.yml`, `Dockerfile`, `nginx.conf`, `deploy.sh`, `scripts/renew-ssl.sh`
+
+## Rodar localmente
+
+```bash
+cp .env.example .env
+# edite o .env com uma senha forte
+docker-compose up -d --build
+# abra http://localhost
+```
+
+Sem Docker:
+
+```bash
+npm install
+DATABASE_URL=postgres://usuario:senha@localhost:5432/multidivulgadora npm start
+```
+
+Sem `DATABASE_URL`, o servidor sobe mesmo assim: `GET /api/health` e `GET /api/plans` funcionam sem banco; as demais rotas respondem 503.
+
+## Login com Google (multi-tenant)
+
+1. No Google Cloud Console, crie um ID do cliente OAuth (Aplicativo da Web) e adicione a URI de redirecionamento autorizada exatamente:
+   ```
+   https://multidivulgadora.app/auth/google/callback
+   ```
+2. No `.env` da VPS:
+   ```bash
+   GOOGLE_CLIENT_ID=xxxx.apps.googleusercontent.com
+   GOOGLE_CLIENT_SECRET=xxxx
+   GOOGLE_REDIRECT_URI=https://multidivulgadora.app/auth/google/callback
+   SESSION_SECRET=$(openssl rand -hex 32)
+   ENCRYPTION_KEY=$(openssl rand -hex 32)
+   ```
+3. O primeiro login de um Google novo cria um tenant e o usuário vira `owner`. A sessão dura 30 dias (cookie `session`, HttpOnly, SameSite=Lax, Secure em HTTPS). Sem as credenciais Google, `/auth/google` responde 503. Sem o banco, as rotas protegidas respondem 503.
+
+## Endpoints
+
+Públicos: `GET /api/health`, `GET /api/plans[?period=monthly|annual]`, `POST /api/leads`, `GET /api/vitrine/:slug`. Todo o resto de `/api/*` exige sessão; mutações exigem o header `X-CSRF-Token` (token em `GET /api/auth/me`).
+
+- Auth: `GET /auth/google`, `GET /auth/google/callback`, `POST /api/auth/logout`, `GET /api/auth/me` (plano, `is_admin`, `needs_profile_completion`, `csrf_token`, `plan_limits`)
+- Perfil/tenant: `GET/PUT /api/profile`, `GET/PUT /api/tenant`, `POST /api/tenant/plan` (só grava o plano; sem checkout)
+- CRUD (tenant isolado, limites de plano no create): `GET/POST/PUT/PATCH/DELETE /api/products`, `/api/affiliate-ids`, `/api/whatsapp-connections`, `/api/whatsapp-groups`, `/api/resellers`
+- Fila: `GET /api/queue[?status=]`, `POST /api/queue`, `POST /api/queue/:id/fura-fila`, `POST /api/queue/:id/cancel`
+- Posts: `GET /api/posts`, `POST /api/posts/generate {kind: affiliate|shop|payment, product_id|product_name, amount_cents, link, marketplace, subid, tone, type, method, installments, oferta_original}`
+- IA do cliente: `GET/PUT/DELETE /api/ai/connection` (nunca devolve a chave), `POST /api/ai/connection/test`, `GET /api/ai/prompts`, `PUT /api/ai/prompts/:key` (owner)
+- Pagamento (placeholder): `GET/POST /api/payment-links`, `DELETE /api/payment-links/:id`
+- Vitrine: `GET/PUT /api/vitrine` (configuração), `GET /api/vitrine/:slug` (pública)
+- Admin (só `usemultihub@gmail.com`, 403 para os demais): `GET /api/admin/subscribers`, `GET /api/leads`, `PUT /api/leads/:id`
+
+## Prompts pré-programados (seed em `db/init.sql`)
+
+1. `post_afiliado` — post de oferta de marketplace, com link + SubID, sem inventar preço/estoque.
+2. `post_lojista` — post do produto próprio do lojista.
+3. `mensagem_pagamento` — mensagem que acompanha o link (PIX à vista; cartão/boleto até 21x).
+4. `chamada_persuasiva` — headline + CTA, sem falsa urgência.
+5. `reescrita_espelhamento` — reescreve a oferta mantendo fatos/preços e trocando só o link.
+
+Variáveis entre `{{chaves}}` (`{{produto}}`, `{{preco}}`, `{{link}}`, `{{subid}}`, `{{tom}}` etc.) são preenchidas pelo backend. O dono da conta pode editar o `system_prompt` em `PUT /api/ai/prompts/:key`.
+
+## Segurança
+
+- **CSRF:** token por sessão (HMAC do token com `SESSION_SECRET`), exigido em toda mutação de `/api/*` via `X-CSRF-Token`. Logout é isento.
+- **Telefone obrigatório no servidor:** escritas são bloqueadas até o telefone ser salvo (`PUT /api/profile`), exceto o próprio perfil e `/api/auth/*`.
+- **Limites de plano no servidor:** grupos, conexões e revendedores são contados no banco antes de criar; o front não decide nada sozinho. Admin não é limitado.
+- **Chaves de IA cifradas:** AES-256-GCM com `ENCRYPTION_KEY` (32 bytes em hex). Sem ela, o backend recusa guardar chaves. A chave nunca é devolvida pela API nem aparece em log.
+- **Queries parametrizadas** em tudo; corpo limitado a 1 MB; erros 500 genéricos (`Erro interno — tente novamente`), detalhe só no log.
+- **Rate limiting** em memória por IP: 10 req/min em `/auth/*` e em `POST /api/leads` (também no nginx).
+- **Cabeçalhos de segurança só no nginx** (para não duplicar).
+- **Fila honesta:** sem `WHATSAPP_PROVIDER_URL`, nada é marcado como enviado; fora do horário de funcionamento o item espera a próxima volta do worker (60s); o intervalo entre envios do grupo é respeitado (o item é reagendado, não descartado).
+
+## Deploy na VPS Linux (HostGator)
+
+1. Aponte o DNS de `multidivulgadora.app` para o IP da VPS.
+2. Na VPS, instale Docker e Docker Compose, clone o repo em `/opt/multidivulgadora` e crie o `.env`.
+3. Rode `./deploy.sh`.
+4. Emita o certificado SSL:
+   ```bash
+   docker-compose run --rm certbot certonly --webroot -w /var/www/certbot -d multidivulgadora.app --email suporte@multihub.com.br --agree-tos --non-interactive
+   ```
+5. Renovação automática: cron semanal (domingo, 3h):
+   ```bash
+   0 3 * * 0 cd /opt/multidivulgadora && ./scripts/renew-ssl.sh >> /var/log/multidivulgadora-renew.log 2>&1
+   ```
+
+## Teste na VPS (2 minutos)
+
+1. `curl http://localhost/api/health` → `{"status":"ok","app":"multidivulgadora","db":"ok",...}`.
+2. `curl http://localhost/api/plans` → 5 planos com preços e limites.
+3. Preencha o cadastro da home → o lead aparece em `GET /api/leads` (login de dono).
+4. Faça login com o Google → `GET /api/auth/me` traz plano `free` e `needs_profile_completion: true` até salvar o telefone.
+5. `POST /api/payment-links` sem `manual_url` → status `awaiting_manual_link`, `url: null` (nada falso gerado).
+
+## Licença
+
+MIT
