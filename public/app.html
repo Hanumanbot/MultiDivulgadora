@@ -21,7 +21,12 @@ h1{font-family:Poppins,Manrope,sans-serif;color:#1E3A8A;margin:0 0 4px;font-size
 .card{margin-bottom:18px}
 h2{font-family:Poppins,Manrope,sans-serif;color:#1E3A8A;margin:0 0 6px;font-size:21px}
 label{display:block;font-weight:700;margin:12px 0 4px}
-input,select{width:100%;min-height:44px;padding:0 12px;border:1px solid #c9d4ef;border-radius:10px;font:16px Manrope,sans-serif}
+input,select,textarea{width:100%;min-height:44px;padding:0 12px;border:1px solid #c9d4ef;border-radius:10px;font:16px Manrope,sans-serif}
+textarea{padding:10px 12px;min-height:88px;resize:vertical}
+nav{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
+nav a{padding:8px 14px;border:1px solid #c9d4ef;border-radius:999px;color:#1E3A8A;font-weight:700;text-decoration:none}
+.warn{background:#fff7e0;border:1px solid #FFAD00;border-radius:10px;padding:12px 14px;margin:12px 0}
+.del{min-height:36px;padding:0 12px;border:1px solid #e3b3ae;border-radius:8px;background:#fff;color:#b3261e;font:700 14px Manrope,sans-serif;cursor:pointer}
 .frow{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
 table{width:100%;border-collapse:collapse;margin-top:14px;font-size:15px}
 th,td{text-align:left;padding:9px 6px;border-top:1px solid #e3e9f7;vertical-align:top}
@@ -38,8 +43,53 @@ th{color:#4a5470;font-size:13px;text-transform:uppercase;letter-spacing:.04em}
 <div class="row"><span>Plano</span><b id="plan">—</b></div>
 <div class="row"><span>Nome</span><b id="user-name">—</b></div>
 <div class="row"><span>E-mail</span><b id="user-email">—</b></div>
+<nav><a href="#whatsapp">WhatsApp</a><a href="#afiliados">Afiliados</a><a href="#anuncios">Banco de anúncios</a><a href="#vendas">Registrar venda</a></nav>
 </div>
-<div class="card">
+<div class="card" id="whatsapp">
+<h2>WhatsApp</h2>
+<p class="mut">Cadastre o número que vai divulgar, os grupos dele e agende os posts. A ordem é: conexão → grupo → post na fila.</p>
+<div class="warn"><b>Aviso:</b> o provedor de WhatsApp ainda não está conectado nesta conta. Você já pode cadastrar conexões e grupos e deixar posts agendados, mas <b>nada é enviado</b> até o provedor ser ligado — os posts ficam guardados na fila.</div>
+<h2 style="font-size:17px;margin-top:20px">Conexões (números)</h2>
+<div id="wa-conn-msg"></div>
+<table><thead><tr><th>Conexão</th><th>Telefone</th><th>Status</th><th></th></tr></thead>
+<tbody id="wa-conn-rows"><tr><td colspan="4" class="mut">Carregando...</td></tr></tbody></table>
+<form id="wa-conn-form">
+<div class="frow">
+<div><label for="wa-conn-label">Nome da conexão</label><input id="wa-conn-label" required placeholder="Ex.: Número da loja"></div>
+<div><label for="wa-conn-phone">Telefone (com DDD)</label><input id="wa-conn-phone" type="tel" placeholder="(27) 99999-9999"></div>
+</div>
+<button class="btn" style="margin-top:16px" type="submit">Adicionar conexão</button>
+</form>
+<h2 style="font-size:17px;margin-top:28px">Grupos</h2>
+<div id="wa-group-msg"></div>
+<table><thead><tr><th>Grupo</th><th>Nicho</th><th>Membros</th><th>Conexão</th><th></th></tr></thead>
+<tbody id="wa-group-rows"><tr><td colspan="5" class="mut">Carregando...</td></tr></tbody></table>
+<form id="wa-group-form">
+<div class="frow">
+<div><label for="wa-group-name">Nome do grupo</label><input id="wa-group-name" required placeholder="Ex.: Ofertas do bairro"></div>
+<div><label for="wa-group-niche">Nicho</label><input id="wa-group-niche" placeholder="Ex.: beleza, mercado"></div>
+<div><label for="wa-group-conn">Conexão</label><select id="wa-group-conn"><option value="">Sem conexão por enquanto</option></select></div>
+<div><label for="wa-group-members">Membros (aprox.)</label><input id="wa-group-members" type="number" min="0" step="1"></div>
+<div><label for="wa-group-jid">ID do grupo no WhatsApp (opcional)</label><input id="wa-group-jid" placeholder="Preenchido quando o provedor conectar"></div>
+</div>
+<button class="btn" style="margin-top:16px" type="submit">Adicionar grupo</button>
+</form>
+<h2 style="font-size:17px;margin-top:28px">Fila de postagens</h2>
+<div id="wa-queue-msg"></div>
+<table><thead><tr><th>Grupo</th><th>Post</th><th>Horário</th><th>Status</th><th></th></tr></thead>
+<tbody id="wa-queue-rows"><tr><td colspan="5" class="mut">Carregando...</td></tr></tbody></table>
+<form id="wa-queue-form">
+<div class="frow">
+<div><label for="wa-queue-group">Grupo</label><select id="wa-queue-group" required></select></div>
+<div><label for="wa-queue-when">Data e hora</label><input id="wa-queue-when" type="datetime-local" required></div>
+<div><label for="wa-queue-link">Link (opcional)</label><input id="wa-queue-link" type="url" placeholder="https://..."></div>
+</div>
+<label for="wa-queue-text">Texto do post</label>
+<textarea id="wa-queue-text" required maxlength="4000" placeholder="Escreva a oferta do jeito que ela vai para o grupo..."></textarea>
+<button class="btn" style="margin-top:16px" type="submit">Agendar post</button>
+</form>
+</div>
+<div class="card" id="afiliados">
 <h2>Afiliados</h2>
 <p class="mut">Cada afiliado tem seu grupo (ex.: grupo 17) e sua comissão. A venda registrada entra no acumulado dele.</p>
 <div id="aff-msg"></div>
@@ -56,7 +106,7 @@ th{color:#4a5470;font-size:13px;text-transform:uppercase;letter-spacing:.04em}
 <button class="btn" style="margin-top:16px" type="submit">Adicionar afiliado</button>
 </form>
 </div>
-<div class="card">
+<div class="card" id="anuncios">
 <h2>Banco de anúncios</h2>
 <p class="mut">Ofertas que os afiliados divulgam. Cole o link do marketplace.</p>
 <div id="ad-msg"></div>
@@ -72,7 +122,7 @@ th{color:#4a5470;font-size:13px;text-transform:uppercase;letter-spacing:.04em}
 <button class="btn" style="margin-top:16px" type="submit">Adicionar anúncio</button>
 </form>
 </div>
-<div class="card">
+<div class="card" id="vendas">
 <h2>Registrar venda de afiliado</h2>
 <p class="mut">Informe o número do grupo que vendeu. A comissão é calculada pelo percentual do afiliado.</p>
 <div id="sale-msg"></div>
@@ -102,7 +152,7 @@ const PLAN_NAMES={free:'Free',ini:'Iniciante',pro:'Pro',cre:'Creators',emp:'Empr
     $('plan').textContent=PLAN_NAMES[d.tenant&&d.tenant.plan]||(d.tenant&&d.tenant.plan)||'Free';
     $('user-name').textContent=(d.user&&d.user.name)||'—';
     $('user-email').textContent=(d.user&&d.user.email)||'—';
-    loadAffiliates();loadAds();
+    loadWhatsApp();loadAffiliates();loadAds();
   }catch(e){location.href='/login.html';}
 })();
 
@@ -115,6 +165,66 @@ async function api(path,opts){
   return d;
 }
 function msg(id,text,ok){const el=$(id);el.className=ok?'ok':'err';el.textContent=text;}
+const fmtDate=v=>v?new Date(v).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}):'—';
+const CONN_STATUS={disconnected:'Aguardando provedor',connected:'Conectado',error:'Erro na conexão'};
+const QUEUE_STATUS={queued:'Na fila',sent:'Enviado',failed:'Falhou',skipped:'Pulado',cancelled:'Cancelado'};
+let waConns=[],waGroups=[];
+async function loadWhatsApp(){await loadWaConns();await loadWaGroups();await loadWaQueue();}
+async function loadWaConns(){
+  try{
+    waConns=await api('/api/whatsapp-connections');
+    $('wa-conn-rows').innerHTML=waConns.length?waConns.map(c=>'<tr><td><b>'+esc(c.label)+'</b></td><td>'+esc(c.phone||'—')+'</td><td>'+esc(CONN_STATUS[c.status]||c.status)+'</td><td><button class="del" type="button" data-del-conn="'+c.id+'">Excluir</button></td></tr>').join(''):'<tr><td colspan="4" class="mut">Nenhuma conexão ainda. Cadastre o primeiro número abaixo.</td></tr>';
+    $('wa-group-conn').innerHTML='<option value="">Sem conexão por enquanto</option>'+waConns.map(c=>'<option value="'+c.id+'">'+esc(c.label)+(c.phone?' — '+esc(c.phone):'')+'</option>').join('');
+  }catch(e){$('wa-conn-rows').innerHTML='<tr><td colspan="4" class="err">'+esc(e.message)+'</td></tr>';}
+}
+async function loadWaGroups(){
+  try{
+    waGroups=await api('/api/whatsapp-groups');
+    const connName=id=>{const c=waConns.find(x=>x.id===id);return c?c.label:'—';};
+    $('wa-group-rows').innerHTML=waGroups.length?waGroups.map(g=>'<tr><td><b>'+esc(g.name)+'</b></td><td>'+esc(g.niche||'—')+'</td><td>'+Number(g.member_count||0).toLocaleString('pt-BR')+'</td><td>'+esc(connName(g.connection_id))+'</td><td><button class="del" type="button" data-del-group="'+g.id+'">Excluir</button></td></tr>').join(''):'<tr><td colspan="5" class="mut">Nenhum grupo ainda. Adicione o primeiro abaixo.</td></tr>';
+    $('wa-queue-group').innerHTML=waGroups.length?waGroups.map(g=>'<option value="'+g.id+'">'+esc(g.name)+'</option>').join(''):'<option value="">Cadastre um grupo primeiro</option>';
+  }catch(e){$('wa-group-rows').innerHTML='<tr><td colspan="5" class="err">'+esc(e.message)+'</td></tr>';}
+}
+async function loadWaQueue(){
+  try{
+    const rows=await api('/api/queue');
+    const groupName=id=>{const g=waGroups.find(x=>x.id===id);return g?g.name:'Grupo removido';};
+    $('wa-queue-rows').innerHTML=rows.length?rows.map(q=>'<tr><td>'+esc(groupName(q.group_id))+'</td><td>'+esc(String(q.content||'').slice(0,90))+(String(q.content||'').length>90?'…':'')+(q.link_url?'<br><a href="'+esc(q.link_url)+'" target="_blank" rel="noopener">link</a>':'')+(q.last_error?'<br><span class="err">'+esc(q.last_error)+'</span>':'')+'</td><td>'+fmtDate(q.scheduled_at)+'</td><td>'+esc(QUEUE_STATUS[q.status]||q.status)+(q.priority?' (urgente)':'')+'</td><td>'+(q.status==='queued'?'<button class="del" type="button" data-cancel-queue="'+q.id+'">Cancelar</button>':'')+'</td></tr>').join(''):'<tr><td colspan="5" class="mut">Fila vazia. Agende o primeiro post abaixo.</td></tr>';
+  }catch(e){$('wa-queue-rows').innerHTML='<tr><td colspan="5" class="err">'+esc(e.message)+'</td></tr>';}
+}
+$('wa-conn-form').addEventListener('submit',async(ev)=>{
+  ev.preventDefault();
+  try{
+    await api('/api/whatsapp-connections',{method:'POST',body:JSON.stringify({label:$('wa-conn-label').value.trim(),phone:$('wa-conn-phone').value.trim()||null})});
+    msg('wa-conn-msg','Conexão cadastrada. Ela fica como "aguardando provedor" até o WhatsApp ser ligado.',true);ev.target.reset();loadWaConns();
+  }catch(e){msg('wa-conn-msg',e.message,false);}
+});
+$('wa-group-form').addEventListener('submit',async(ev)=>{
+  ev.preventDefault();
+  try{
+    const body={name:$('wa-group-name').value.trim(),niche:$('wa-group-niche').value.trim()||null,group_jid:$('wa-group-jid').value.trim()||null};
+    if($('wa-group-conn').value) body.connection_id=Number($('wa-group-conn').value);
+    if($('wa-group-members').value) body.member_count=Number($('wa-group-members').value);
+    await api('/api/whatsapp-groups',{method:'POST',body:JSON.stringify(body)});
+    msg('wa-group-msg','Grupo adicionado.',true);ev.target.reset();await loadWaGroups();loadWaQueue();
+  }catch(e){msg('wa-group-msg',e.message,false);}
+});
+$('wa-queue-form').addEventListener('submit',async(ev)=>{
+  ev.preventDefault();
+  if(!$('wa-queue-group').value){msg('wa-queue-msg','Cadastre um grupo antes de agendar o post.',false);return;}
+  try{
+    await api('/api/queue',{method:'POST',body:JSON.stringify({group_id:Number($('wa-queue-group').value),content:$('wa-queue-text').value.trim(),link_url:$('wa-queue-link').value.trim()||null,scheduled_at:new Date($('wa-queue-when').value).toISOString()})});
+    msg('wa-queue-msg','Post agendado e guardado na fila. Ele só é enviado quando o provedor de WhatsApp estiver conectado.',true);ev.target.reset();loadWaQueue();
+  }catch(e){msg('wa-queue-msg',e.message,false);}
+});
+document.addEventListener('click',async(ev)=>{
+  const dc=ev.target.closest('[data-del-conn]'),dg=ev.target.closest('[data-del-group]'),cq=ev.target.closest('[data-cancel-queue]');
+  try{
+    if(dc){if(!confirm('Excluir esta conexão? Os grupos dela ficam sem conexão.'))return;await api('/api/whatsapp-connections/'+dc.dataset.delConn,{method:'DELETE'});msg('wa-conn-msg','Conexão excluída.',true);await loadWaConns();loadWaGroups();}
+    else if(dg){if(!confirm('Excluir este grupo? Os posts agendados para ele saem da fila.'))return;await api('/api/whatsapp-groups/'+dg.dataset.delGroup,{method:'DELETE'});msg('wa-group-msg','Grupo excluído.',true);await loadWaGroups();loadWaQueue();}
+    else if(cq){await api('/api/queue/'+cq.dataset.cancelQueue+'/cancel',{method:'POST',body:'{}'});msg('wa-queue-msg','Post cancelado.',true);loadWaQueue();}
+  }catch(e){msg(dc?'wa-conn-msg':dg?'wa-group-msg':'wa-queue-msg',e.message,false);}
+});
 async function loadAffiliates(){
   try{
     const rows=await api('/api/affiliates');
