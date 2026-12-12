@@ -32,7 +32,10 @@ services:
       WHATSAPP_PROVIDER_TOKEN: ${WHATSAPP_PROVIDER_TOKEN:-}
     networks: [multidivulgadora, edge]
 volumes:
+  # Nome fixo = o volume que o Compose v1 já criou na VPS. Sem isso, trocar
+  # de versão do Compose poderia criar um volume novo e vazio (banco zerado).
   pgdata:
+    name: multidivulgadora_pgdata
 networks:
   multidivulgadora:
   # Rede compartilhada com o nginx de borda (3D System). Criar uma vez na VPS:

@@ -1,12 +1,13 @@
 #!/bin/sh
 # Renovação do certificado SSL (Let's Encrypt) da Multi Divulgadora.
+#
+# ATENÇÃO: a Multi não tem nginx nem certbot próprios — quem expõe o
+# domínio multidivulgadora.com.br é o nginx do 3D System (/opt/3dsystem),
+# e o certificado mora lá. Por isso a renovação roda a partir do projeto
+# do 3D System, com o Compose v2 (docker compose, com espaço).
 # Uso manual na VPS: ./scripts/renew-ssl.sh
-# Automático (cron semanal, domingo às 3h): rode `crontab -e` na VPS e adicione:
-#   0 3 * * 0 cd /opt/multidivulgadora && ./scripts/renew-ssl.sh >> /var/log/multidivulgadora-renew.log 2>&1
-# O certbot só renova quando faltam menos de 30 dias; o reload do nginx é
-# necessário para o novo certificado passar a valer.
 set -eu
-cd "$(dirname "$0")/.."
-docker-compose run --rm certbot renew
-docker-compose exec nginx nginx -s reload
+cd /opt/3dsystem
+docker compose run --rm certbot renew
+docker compose exec nginx nginx -s reload
 echo "SSL renovado (ou ainda válido) e nginx recarregado em $(date -Is)"
