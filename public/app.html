@@ -9,77 +9,166 @@
 <meta name="theme-color" content="#1E3A8A">
 <style>
 *{box-sizing:border-box}
-:root{--blue:#1E3A8A;--blue2:#2b4fae;--orange:#FFAD00;--ink:#121a36;--mut:#4a5470;--line:#e3e9f7;--bg:#eef2fb}
-body{margin:0;font:16px/1.6 Manrope,system-ui,sans-serif;background:var(--bg);color:var(--ink)}
-a{color:var(--blue)}
-:focus-visible{outline:3px solid var(--orange);outline-offset:2px;border-radius:6px}
-.layout{display:grid;grid-template-columns:248px 1fr;min-height:100vh}
-/* Sidebar */
-.sidebar{background:linear-gradient(180deg,var(--blue),#162c66);color:#fff;padding:22px 16px;display:flex;flex-direction:column;gap:6px;position:sticky;top:0;height:100vh}
-.brand{display:flex;align-items:center;gap:10px;padding:2px 8px 18px}
-.brand img{width:38px;height:38px;border-radius:10px;background:#fff}
-.brand b{font-family:Poppins,Manrope,sans-serif;font-size:17px;line-height:1.2}
-.brand small{display:block;color:#b9c8f2;font-weight:600}
-.nav-item{display:flex;align-items:center;gap:10px;padding:11px 12px;border-radius:12px;color:#dbe5ff;text-decoration:none;font-weight:700}
-.nav-item:hover{background:rgba(255,255,255,.1);color:#fff}
-.nav-item.active{background:var(--orange);color:var(--ink)}
-.nav-ico{width:20px;text-align:center;font-size:16px}
-.side-foot{margin-top:auto;border-top:1px solid rgba(255,255,255,.18);padding-top:14px}
-.side-user{padding:0 8px 10px;font-size:14px;color:#dbe5ff;word-break:break-word}
-.side-user b{color:#fff;display:block;font-size:15px}
-/* Main */
-main{padding:26px 28px 48px;max-width:1100px;width:100%;margin:0 auto}
-.topbar{display:flex;align-items:center;gap:12px;margin-bottom:18px}
-.topbar h1{font-family:Poppins,Manrope,sans-serif;color:var(--blue);margin:0;font-size:26px}
-#menu-btn{display:none;border:1px solid #c9d4ef;background:#fff;border-radius:10px;min-height:42px;padding:0 14px;font:800 15px Manrope,sans-serif;color:var(--blue);cursor:pointer}
-.card{background:#fff;border-radius:18px;padding:26px;box-shadow:0 6px 24px rgba(30,58,138,.09);margin-bottom:18px}
-h2{font-family:Poppins,Manrope,sans-serif;color:var(--blue);margin:0 0 6px;font-size:21px}
-h3{font-family:Poppins,Manrope,sans-serif;color:var(--blue);font-size:17px;margin:26px 0 4px}
+:root{
+  --blue:#1E3A8A;--blue-deep:#12245c;--blue-2:#2b4fae;--blue-soft:#e8eefc;
+  --orange:#FFAD00;--orange-deep:#b97a00;--orange-soft:#fff4d9;
+  --ink:#141b33;--mut:#4b5670;--faint:#7c86a3;--line:#e2e8f5;--bg:#eef1f9;
+  --ok:#137333;--ok-bg:#e2f4e5;--warn:#8a5a00;--warn-bg:#fff3d6;
+  --err:#b3261e;--err-bg:#fbe7e4;--radius:16px;
+  --shadow:0 1px 2px rgba(20,35,90,.05),0 8px 24px rgba(20,35,90,.07);
+  --shadow-lg:0 2px 4px rgba(20,35,90,.06),0 16px 40px rgba(20,35,90,.12);
+}
+html{scroll-behavior:smooth}
+body{margin:0;font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;background:var(--bg);color:var(--ink);-webkit-font-smoothing:antialiased}
+a{color:var(--blue-2);text-decoration:none}
+a:hover{text-decoration:underline}
+:focus-visible{outline:3px solid var(--orange);outline-offset:2px;border-radius:8px}
+h1,h2,h3{letter-spacing:-.01em}
+.layout{display:grid;grid-template-columns:264px 1fr;min-height:100vh}
+
+/* ---------- Sidebar ---------- */
+.sidebar{position:sticky;top:0;height:100vh;height:100dvh;display:flex;flex-direction:column;padding:24px 16px 18px;color:#fff;overflow-y:auto;
+  background:radial-gradient(420px 260px at 110% -60px,rgba(255,173,0,.28),transparent 60%),linear-gradient(178deg,#24479f 0%,var(--blue) 38%,var(--blue-deep) 100%)}
+.brand{display:flex;align-items:center;gap:12px;padding:2px 8px 22px}
+.brand img{width:44px;height:44px;border-radius:13px;background:#fff;padding:3px;box-shadow:0 6px 16px rgba(0,0,0,.25)}
+.brand b{display:block;font-size:17.5px;line-height:1.15;letter-spacing:-.01em}
+.brand small{display:block;color:#b9c8f2;font-size:12.5px;font-weight:600;margin-top:2px}
+.nav-label{padding:6px 12px 8px;font-size:11px;font-weight:800;letter-spacing:.14em;text-transform:uppercase;color:#93a9e4}
+nav{display:flex;flex-direction:column;gap:4px}
+.nav-item{position:relative;display:flex;align-items:center;gap:12px;padding:11px 14px;border-radius:12px;color:#d7e1fb;font-weight:650;font-size:15px;transition:background .18s,color .18s,transform .18s}
+.nav-item:hover{background:rgba(255,255,255,.1);color:#fff;text-decoration:none}
+.nav-item:active{transform:scale(.985)}
+.nav-item svg{width:20px;height:20px;flex:none;opacity:.9}
+.nav-item.active{background:linear-gradient(92deg,var(--orange),#ffc133);color:#241a00;box-shadow:0 8px 20px rgba(255,173,0,.35)}
+.nav-item.active svg{opacity:1}
+.side-foot{margin-top:auto;padding-top:16px}
+.side-user{display:flex;align-items:center;gap:11px;padding:12px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.07);border-radius:14px;margin-bottom:10px;min-width:0}
+.avatar{flex:none;width:38px;height:38px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(140deg,var(--orange),#ff8a00);color:#241a00;font-weight:850;font-size:16px}
+.side-user-txt{min-width:0}
+.side-user b{display:block;color:#fff;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.side-user span{display:block;color:#b9c8f2;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.btn-ghost{display:flex;align-items:center;justify-content:center;gap:9px;width:100%;min-height:44px;border:1px solid rgba(255,255,255,.22);border-radius:12px;background:transparent;color:#e6edff;font:700 14.5px inherit;cursor:pointer;transition:background .18s,color .18s}
+.btn-ghost:hover{background:rgba(255,255,255,.12);color:#fff}
+.btn-ghost svg{width:17px;height:17px}
+#backdrop{display:none}
+
+/* ---------- Main / topbar ---------- */
+main{padding:30px 34px 56px;max-width:1120px;width:100%;margin:0 auto}
+.topbar{display:flex;align-items:center;gap:14px;margin-bottom:24px}
+.topbar-txt{min-width:0}
+.topbar h1{margin:0;font-size:27px;font-weight:800;color:var(--ink);line-height:1.15}
+.topbar p{margin:3px 0 0;color:var(--mut);font-size:14.5px}
+.plan-badge{margin-left:auto;flex:none;display:inline-flex;align-items:center;gap:7px;padding:7px 14px;border-radius:999px;background:var(--blue-soft);color:var(--blue);font-size:13px;font-weight:800}
+.plan-badge::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--orange)}
+#menu-btn{display:none;align-items:center;gap:8px;border:1px solid #c9d4ef;background:#fff;border-radius:11px;min-height:44px;padding:0 14px;font:750 14.5px inherit;color:var(--blue);cursor:pointer;box-shadow:var(--shadow)}
+#menu-btn svg{width:18px;height:18px}
+
+/* ---------- Cards & sections ---------- */
+.card{background:#fff;border:1px solid rgba(226,232,245,.7);border-radius:var(--radius);padding:26px;box-shadow:var(--shadow);margin-bottom:18px}
+.card-head{display:flex;align-items:flex-start;gap:14px;margin-bottom:6px}
+.card-ico{flex:none;width:42px;height:42px;border-radius:13px;display:grid;place-items:center;background:var(--blue-soft);color:var(--blue)}
+.card-ico.hot{background:var(--orange-soft);color:var(--orange-deep)}
+.card-ico svg{width:21px;height:21px}
+h2{margin:0;font-size:20px;font-weight:800;color:var(--ink)}
+h3{margin:0;font-size:16.5px;font-weight:800;color:var(--ink)}
+.sub{margin:3px 0 0;color:var(--mut);font-size:14.5px}
 .mut{color:var(--mut)}
-.row{display:flex;justify-content:space-between;gap:16px;padding:11px 0;border-top:1px solid var(--line)}
+.divider{height:1px;background:var(--line);margin:22px 0 4px}
+.row{display:flex;justify-content:space-between;gap:16px;padding:12px 2px;border-top:1px solid var(--line);font-size:15px}
 .row span:first-child{color:var(--mut)}
-/* KPI cards */
-.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:14px;margin-bottom:18px}
-.kpi{background:#fff;border-radius:18px;padding:18px;box-shadow:0 6px 24px rgba(30,58,138,.09);border-top:4px solid var(--blue)}
-.kpi.hot{border-top-color:var(--orange)}
-.kpi .k-label{font-size:13px;font-weight:800;text-transform:uppercase;letter-spacing:.05em;color:var(--mut)}
-.kpi .k-value{font-family:Poppins,Manrope,sans-serif;font-size:27px;font-weight:700;color:var(--blue);margin-top:4px;line-height:1.2}
-.kpi .k-sub{font-size:13px;color:var(--mut)}
-/* Chart */
-.bar-row{display:grid;grid-template-columns:minmax(120px,1fr) 2fr auto;gap:12px;align-items:center;padding:7px 0}
-.bar-label{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.bar-track{background:var(--line);border-radius:999px;height:16px;overflow:hidden;display:block}
-.bar-fill{display:block;height:100%;background:linear-gradient(90deg,var(--blue2),var(--orange));border-radius:999px}
-.bar-value{font-weight:800;color:var(--blue);white-space:nowrap}
-/* Forms & tables */
-label{display:block;font-weight:700;margin:12px 0 4px}
-input,select,textarea{width:100%;min-height:44px;padding:0 12px;border:1px solid #c9d4ef;border-radius:10px;font:16px Manrope,sans-serif;background:#fff;color:var(--ink)}
-textarea{padding:10px 12px;min-height:88px;resize:vertical}
-.frow{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
-.table-wrap{overflow-x:auto}
-table{width:100%;border-collapse:collapse;margin-top:14px;font-size:15px;min-width:520px}
-th,td{text-align:left;padding:10px 8px;vertical-align:top}
-thead th{color:var(--mut);font-size:12px;text-transform:uppercase;letter-spacing:.05em;border-bottom:2px solid var(--line)}
+.row b{text-align:right;word-break:break-word}
+
+/* ---------- KPI cards ---------- */
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:14px;margin-bottom:18px}
+.kpi{position:relative;background:#fff;border:1px solid rgba(226,232,245,.7);border-radius:var(--radius);padding:18px;box-shadow:var(--shadow);overflow:hidden;transition:transform .2s,box-shadow .2s}
+.kpi:hover{transform:translateY(-3px);box-shadow:var(--shadow-lg)}
+.kpi::after{content:"";position:absolute;inset:auto 0 0 0;height:4px;background:linear-gradient(90deg,var(--blue-2),var(--blue))}
+.kpi.hot::after{background:linear-gradient(90deg,var(--orange),#ff8a00)}
+.kpi-top{display:flex;align-items:center;gap:11px;margin-bottom:10px}
+.kpi-ico{flex:none;width:38px;height:38px;border-radius:12px;display:grid;place-items:center;background:var(--blue-soft);color:var(--blue)}
+.kpi.hot .kpi-ico{background:var(--orange-soft);color:var(--orange-deep)}
+.kpi-ico svg{width:19px;height:19px}
+.k-label{font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.07em;color:var(--mut);line-height:1.3}
+.k-value{font-size:28px;font-weight:850;color:var(--ink);line-height:1.1;letter-spacing:-.02em;word-break:break-word}
+.k-sub{font-size:13px;color:var(--faint);margin-top:4px}
+
+/* ---------- Chart ---------- */
+.chart{margin-top:14px;padding:6px 0 2px;background:repeating-linear-gradient(90deg,transparent 0,transparent calc(25% - 1px),#eef2fb calc(25% - 1px),#eef2fb 25%)}
+.bar-row{display:grid;grid-template-columns:26px minmax(110px,1fr) 2.2fr auto;gap:12px;align-items:center;padding:8px 0}
+.bar-rank{width:24px;height:24px;border-radius:8px;display:grid;place-items:center;background:var(--blue-soft);color:var(--blue);font-size:12.5px;font-weight:850}
+.bar-row:first-child .bar-rank{background:var(--orange);color:#241a00}
+.bar-label{font-weight:700;font-size:14.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar-track{background:#e9eef9;border-radius:999px;height:15px;overflow:hidden;display:block}
+.bar-fill{display:block;height:100%;width:var(--w,0%);border-radius:999px;background:linear-gradient(90deg,var(--blue-2),var(--blue) 55%,var(--orange));animation:grow .7s cubic-bezier(.22,.8,.32,1) both}
+@keyframes grow{from{width:0}to{width:var(--w,0%)}}
+.bar-value{font-weight:850;color:var(--blue);white-space:nowrap;font-size:14.5px}
+
+/* ---------- Forms ---------- */
+label{display:block;font-weight:700;font-size:14px;margin:14px 0 5px;color:var(--ink)}
+input,select,textarea{width:100%;min-height:46px;padding:0 13px;border:1.5px solid #ccd6ef;border-radius:11px;font:16px inherit;background:#fbfcff;color:var(--ink);transition:border-color .16s,box-shadow .16s,background .16s}
+input::placeholder,textarea::placeholder{color:#9aa5c0}
+input:hover,select:hover,textarea:hover{border-color:#aebfe6}
+input:focus,select:focus,textarea:focus{outline:none;border-color:var(--orange);background:#fff;box-shadow:0 0 0 4px rgba(255,173,0,.22)}
+textarea{padding:11px 13px;min-height:92px;resize:vertical;line-height:1.5}
+.frow{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:4px 14px}
+.btn{display:inline-flex;align-items:center;gap:9px;min-height:46px;margin-top:18px;padding:0 22px;border:0;border-radius:12px;background:linear-gradient(92deg,var(--orange),#ffb81f);color:#241a00;font:800 15px inherit;cursor:pointer;box-shadow:0 8px 20px rgba(255,173,0,.32);transition:transform .16s,box-shadow .16s,filter .16s}
+.btn:hover{filter:brightness(1.04);transform:translateY(-1px);box-shadow:0 12px 26px rgba(255,173,0,.4)}
+.btn:active{transform:translateY(0) scale(.99)}
+.btn svg{width:17px;height:17px}
+
+/* ---------- Tables & badges ---------- */
+.table-wrap{overflow-x:auto;margin:8px -6px 0;padding:0 6px}
+table{width:100%;border-collapse:collapse;font-size:14.5px;min-width:540px}
+th,td{text-align:left;padding:12px 10px;vertical-align:middle}
+thead th{color:var(--faint);font-size:11.5px;font-weight:800;text-transform:uppercase;letter-spacing:.08em;border-bottom:2px solid var(--line);white-space:nowrap}
 tbody td{border-bottom:1px solid var(--line)}
-tbody tr:nth-child(even){background:#f6f8fe}
+tbody tr{transition:background .15s}
+tbody tr:nth-child(even){background:#f7f9fe}
 tbody tr:hover{background:#eef3ff}
-.badge{display:inline-block;padding:2px 10px;border-radius:999px;font-size:13px;font-weight:800;white-space:nowrap}
-.b-ok{background:#e2f4e5;color:#137333}.b-warn{background:#fff3d6;color:#8a5a00}
-.b-err{background:#fbe4e1;color:#b3261e}.b-mut{background:#e8ecf6;color:var(--mut)}
-.warn{background:#fff7e0;border:1px solid var(--orange);border-radius:12px;padding:12px 14px;margin:12px 0}
-.ok{color:#137333;font-weight:700}.err{color:#b3261e;font-weight:700}
-.btn{min-height:44px;padding:0 18px;border:0;border-radius:10px;background:var(--orange);color:var(--ink);font:800 15px Manrope,sans-serif;cursor:pointer}
-.btn:hover{filter:brightness(1.05)}
-.btn-ghost{background:rgba(255,255,255,.12);color:#fff;width:100%}
-.del{min-height:36px;padding:0 12px;border:1px solid #e3b3ae;border-radius:8px;background:#fff;color:#b3261e;font:700 14px Manrope,sans-serif;cursor:pointer;white-space:nowrap}
-@media(max-width:820px){
+td .mut{font-size:13px}
+.badge{display:inline-flex;align-items:center;gap:6px;padding:3px 11px;border-radius:999px;font-size:12.5px;font-weight:800;white-space:nowrap}
+.badge::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.b-ok{background:var(--ok-bg);color:var(--ok)}
+.b-warn{background:var(--warn-bg);color:var(--warn)}
+.b-err{background:var(--err-bg);color:var(--err)}
+.b-mut{background:#e8ecf6;color:var(--mut)}
+.b-blue{background:var(--blue-soft);color:var(--blue)}
+.del{min-height:37px;padding:0 14px;border:1.5px solid #ecc4bf;border-radius:9px;background:#fff;color:var(--err);font:750 13.5px inherit;cursor:pointer;white-space:nowrap;transition:background .16s,border-color .16s}
+.del:hover{background:var(--err-bg);border-color:#e0a49d}
+
+/* ---------- Alerts & empty states ---------- */
+.alert{display:flex;gap:11px;align-items:flex-start;border-radius:13px;padding:13px 15px;margin:14px 0 4px;font-size:14.5px;line-height:1.5}
+.alert svg{flex:none;width:19px;height:19px;margin-top:1px}
+.alert-warn{background:#fff8e6;border:1px solid #f3d27a;color:#5c4300}
+.alert-ok{background:var(--ok-bg);border:1px solid #a9d8b2;color:#0d5426}
+.alert-err{background:var(--err-bg);border:1px solid #efb8b1;color:#7c1d17}
+.ok{color:var(--ok)}.err{color:var(--err)}
+.empty{padding:30px 18px;text-align:center}
+.empty-ico{width:56px;height:56px;margin:0 auto 12px;border-radius:18px;display:grid;place-items:center;background:var(--blue-soft);color:var(--blue-2)}
+.empty-ico svg{width:27px;height:27px}
+.empty b{display:block;font-size:15.5px;margin-bottom:3px}
+.empty p{margin:0 auto;max-width:420px;color:var(--mut);font-size:14px}
+
+/* ---------- Responsive ---------- */
+@media(max-width:860px){
   .layout{grid-template-columns:1fr}
-  .sidebar{position:fixed;inset:0 auto 0 0;width:264px;z-index:40;transform:translateX(-100%);transition:transform .2s}
-  .sidebar.open{transform:none;box-shadow:0 0 60px rgba(0,0,0,.35)}
-  #menu-btn{display:block}
-  main{padding:18px 14px 40px}
-  .bar-row{grid-template-columns:1fr auto}
-  .bar-track{grid-column:1/-1;order:3}
+  .sidebar{position:fixed;inset:0 auto 0 0;width:272px;max-width:84vw;z-index:50;transform:translateX(-105%);transition:transform .25s cubic-bezier(.22,.8,.32,1);box-shadow:none}
+  .sidebar.open{transform:none;box-shadow:0 0 70px rgba(10,20,60,.45)}
+  #backdrop{display:block;position:fixed;inset:0;z-index:45;background:rgba(10,20,60,.45);opacity:0;pointer-events:none;transition:opacity .25s}
+  #backdrop.show{opacity:1;pointer-events:auto}
+  #menu-btn{display:inline-flex}
+  main{padding:20px 14px 44px}
+  .topbar h1{font-size:23px}
+  .plan-badge{display:none}
+  .card{padding:20px 16px}
+  .kpis{grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:11px}
+  .k-value{font-size:23px}
+  .bar-row{grid-template-columns:26px 1fr auto}
+  .bar-track{grid-column:1/-1;order:4}
+}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}
+  html{scroll-behavior:auto}
 }
 </style>
 </head>
@@ -87,126 +176,170 @@ tbody tr:hover{background:#eef3ff}
 <div class="layout">
 <aside class="sidebar" id="sidebar">
   <div class="brand"><img src="/favicon.ico" alt=""><div><b>Multi Divulgadora</b><small>painel do lojista</small></div></div>
+  <div class="nav-label">Menu</div>
   <nav aria-label="Seções do painel">
-    <a class="nav-item" href="#visao-geral" data-nav="visao-geral"><span class="nav-ico" aria-hidden="true">▦</span>Visão geral</a>
-    <a class="nav-item" href="#whatsapp" data-nav="whatsapp"><span class="nav-ico" aria-hidden="true">✆</span>WhatsApp</a>
-    <a class="nav-item" href="#afiliados" data-nav="afiliados"><span class="nav-ico" aria-hidden="true">👥</span>Afiliados</a>
-    <a class="nav-item" href="#anuncios" data-nav="anuncios"><span class="nav-ico" aria-hidden="true">📣</span>Banco de anúncios</a>
-    <a class="nav-item" href="#vendas" data-nav="vendas"><span class="nav-ico" aria-hidden="true">💰</span>Registrar venda</a>
+    <a class="nav-item" href="#visao-geral" data-nav="visao-geral"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="5" rx="2"/><rect x="13" y="10" width="8" height="11" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/></svg>Visão geral</a>
+    <a class="nav-item" href="#whatsapp" data-nav="whatsapp"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.5 8.5 0 0 1-12.4 7.5L3 21l2-5.4A8.5 8.5 0 1 1 21 11.5z"/></svg>WhatsApp</a>
+    <a class="nav-item" href="#afiliados" data-nav="afiliados"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><path d="M16 5.2a3.5 3.5 0 0 1 0 6.1M18.5 14.9c1.7.8 2.5 2.4 2.5 5.1"/></svg>Afiliados</a>
+    <a class="nav-item" href="#anuncios" data-nav="anuncios"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11v3l4 1 11 5V5L7 10l-4 1z"/><path d="M7 15v4a2 2 0 0 0 4 0v-3.2"/><path d="M18 9a4 4 0 0 1 0 7"/></svg>Banco de anúncios</a>
+    <a class="nav-item" href="#vendas" data-nav="vendas"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 6.5v11M15 8.6c-.6-1-1.7-1.5-3-1.5-1.8 0-3 .9-3 2.2 0 3 6.2 1.6 6.2 4.3 0 1.3-1.4 2.2-3.2 2.2-1.4 0-2.6-.6-3.2-1.7"/></svg>Registrar venda</a>
   </nav>
   <div class="side-foot">
-    <div class="side-user"><b id="side-tenant">Minha conta</b><span id="side-email"></span></div>
-    <button class="btn btn-ghost" id="logout" type="button">Sair</button>
+    <div class="side-user"><span class="avatar" id="side-avatar" aria-hidden="true">M</span><span class="side-user-txt"><b id="side-tenant">Minha conta</b><span id="side-email"></span></span></div>
+    <button class="btn-ghost" id="logout" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3"/><path d="M16 17l5-5-5-5M21 12H9"/></svg>Sair da conta</button>
   </div>
 </aside>
+<div id="backdrop" aria-hidden="true"></div>
 <main>
-<div class="topbar"><button id="menu-btn" type="button" aria-label="Abrir menu">☰ Menu</button><h1>Dashboard</h1></div>
-<section id="visao-geral">
-<div class="kpis"><div class="kpi hot"><div class="k-label">Plano</div><div class="k-value" id="kpi-plan">—</div><div class="k-sub">plano da sua conta</div></div><div class="kpi"><div class="k-label">Grupos de WhatsApp</div><div class="k-value" id="kpi-groups">—</div><div class="k-sub">grupos cadastrados</div></div><div class="kpi"><div class="k-label">Afiliados ativos</div><div class="k-value" id="kpi-affiliates">—</div><div class="k-sub">divulgando por você</div></div><div class="kpi"><div class="k-label">Anúncios</div><div class="k-value" id="kpi-ads">—</div><div class="k-sub">ofertas no banco</div></div><div class="kpi"><div class="k-label">Posts na fila</div><div class="k-value" id="kpi-queue">—</div><div class="k-sub">aguardando envio</div></div><div class="kpi hot"><div class="k-label">Total vendido</div><div class="k-value" id="kpi-sold">—</div><div class="k-sub">via afiliados</div></div><div class="kpi hot"><div class="k-label">Comissão a receber</div><div class="k-value" id="kpi-receivable">—</div><div class="k-sub">a pagar aos afiliados</div></div></div>
-<div class="card"><h2>Vendas por afiliado</h2><p class="mut">Quem mais vendeu até agora, pelo total registrado.</p><div id="chart-affiliates"><p class="mut">Carregando...</p></div></div>
-<div class="card">
-<h2 id="tenant-name" style="font-size:23px">Carregando...</h2>
-<p class="mut" id="user-line"></p>
-<div class="row"><span>Plano</span><b id="plan">—</b></div>
-<div class="row"><span>Nome</span><b id="user-name">—</b></div>
-<div class="row"><span>E-mail</span><b id="user-email">—</b></div>
+<div class="topbar">
+  <button id="menu-btn" type="button" aria-label="Abrir menu" aria-controls="sidebar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>Menu</button>
+  <div class="topbar-txt"><h1 id="page-title">Visão geral</h1><p id="page-sub">O resumo da sua operação de divulgação.</p></div>
+  <span class="plan-badge" id="top-plan-badge">Plano —</span>
+</div>
 
+<section id="visao-geral">
+<div class="kpis">
+  <div class="kpi hot"><div class="kpi-top"><span class="kpi-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.5 5.3 5.5.7-4 4 1 5.7-5-2.8-5 2.8 1-5.7-4-4 5.5-.7z"/></svg></span><span class="k-label">Plano</span></div><div class="k-value" id="kpi-plan">—</div><div class="k-sub">plano da sua conta</div></div>
+  <div class="kpi"><div class="kpi-top"><span class="kpi-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.5 8.5 0 0 1-12.4 7.5L3 21l2-5.4A8.5 8.5 0 1 1 21 11.5z"/></svg></span><span class="k-label">Grupos de WhatsApp</span></div><div class="k-value" id="kpi-groups">—</div><div class="k-sub">grupos cadastrados</div></div>
+  <div class="kpi"><div class="kpi-top"><span class="kpi-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><path d="M16 5.2a3.5 3.5 0 0 1 0 6.1M18.5 14.9c1.7.8 2.5 2.4 2.5 5.1"/></svg></span><span class="k-label">Afiliados ativos</span></div><div class="k-value" id="kpi-affiliates">—</div><div class="k-sub">divulgando por você</div></div>
+  <div class="kpi"><div class="kpi-top"><span class="kpi-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11v3l4 1 11 5V5L7 10l-4 1z"/><path d="M7 15v4a2 2 0 0 0 4 0v-3.2"/></svg></span><span class="k-label">Anúncios</span></div><div class="k-value" id="kpi-ads">—</div><div class="k-sub">ofertas no banco</div></div>
+  <div class="kpi"><div class="kpi-top"><span class="kpi-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg></span><span class="k-label">Posts na fila</span></div><div class="k-value" id="kpi-queue">—</div><div class="k-sub">aguardando envio</div></div>
+  <div class="kpi hot"><div class="kpi-top"><span class="kpi-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19V10M10 19V5M16 19v-8M21 19H3"/></svg></span><span class="k-label">Total vendido</span></div><div class="k-value" id="kpi-sold">—</div><div class="k-sub">via afiliados</div></div>
+  <div class="kpi hot"><div class="kpi-top"><span class="kpi-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="3"/><path d="M3 10h18M7 15h4"/></svg></span><span class="k-label">Comissão a receber</span></div><div class="k-value" id="kpi-receivable">—</div><div class="k-sub">a pagar aos afiliados</div></div>
+</div>
+<div class="card">
+  <div class="card-head"><span class="card-ico hot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4"/></svg></span>
+  <div><h2>Vendas por afiliado</h2><p class="sub">Quem mais vendeu até agora, pelo total registrado.</p></div></div>
+  <div id="chart-affiliates"><p class="mut">Carregando...</p></div>
+</div>
+<div class="card">
+  <div class="card-head"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 21V8l8-5 8 5v13"/><path d="M9 21v-6h6v6"/></svg></span>
+  <div><h2 id="tenant-name">Carregando...</h2><p class="sub" id="user-line"></p></div></div>
+  <div class="row"><span>Plano</span><b id="plan">—</b></div>
+  <div class="row"><span>Nome</span><b id="user-name">—</b></div>
+  <div class="row"><span>E-mail</span><b id="user-email">—</b></div>
 </div>
 </section>
-<section class="card" id="whatsapp" hidden>
-<h2>WhatsApp</h2>
-<p class="mut">Cadastre o número que vai divulgar, os grupos dele e agende os posts. A ordem é: conexão → grupo → post na fila.</p>
-<div class="warn"><b>Aviso:</b> o provedor de WhatsApp ainda não está conectado nesta conta. Você já pode cadastrar conexões e grupos e deixar posts agendados, mas <b>nada é enviado</b> até o provedor ser ligado — os posts ficam guardados na fila.</div>
-<h3>Conexões (números)</h3>
-<div id="wa-conn-msg"></div>
-<div class="table-wrap"><table><thead><tr><th>Conexão</th><th>Telefone</th><th>Status</th><th></th></tr></thead>
-<tbody id="wa-conn-rows"><tr><td colspan="4" class="mut">Carregando...</td></tr></tbody></table></div>
-<form id="wa-conn-form">
-<div class="frow">
-<div><label for="wa-conn-label">Nome da conexão</label><input id="wa-conn-label" required placeholder="Ex.: Número da loja"></div>
-<div><label for="wa-conn-phone">Telefone (com DDD)</label><input id="wa-conn-phone" type="tel" placeholder="(27) 99999-9999"></div>
+
+<section id="whatsapp" hidden>
+<div class="card">
+  <div class="card-head"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg></span>
+  <div><h2>Conexões (números)</h2><p class="sub">O número que vai divulgar nos grupos.</p></div></div>
+  <div class="alert alert-warn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 4 2.5 20h19z" stroke-linejoin="round"/><path d="M12 10v4.5M12 17.3v.2"/></svg><span><b>Aviso:</b> o provedor de WhatsApp ainda não está conectado nesta conta. Você já pode cadastrar conexões e grupos e deixar posts agendados, mas <b>nada é enviado</b> até o provedor ser ligado — os posts ficam guardados na fila.</span></div>
+  <div id="wa-conn-msg"></div>
+  <div class="table-wrap"><table><thead><tr><th>Conexão</th><th>Telefone</th><th>Status</th><th><span class="sr-only">Ações</span></th></tr></thead>
+  <tbody id="wa-conn-rows"><tr><td colspan="4" class="mut">Carregando...</td></tr></tbody></table></div>
+  <div class="divider"></div>
+  <form id="wa-conn-form">
+  <div class="frow">
+  <div><label for="wa-conn-label">Nome da conexão</label><input id="wa-conn-label" required placeholder="Ex.: Número da loja"></div>
+  <div><label for="wa-conn-phone">Telefone (com DDD)</label><input id="wa-conn-phone" type="tel" placeholder="(27) 99999-9999"></div>
+  </div>
+  <button class="btn" type="submit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Adicionar conexão</button>
+  </form>
 </div>
-<button class="btn" style="margin-top:16px" type="submit">Adicionar conexão</button>
-</form>
-<h3>Grupos</h3>
-<div id="wa-group-msg"></div>
-<div class="table-wrap"><table><thead><tr><th>Grupo</th><th>Nicho</th><th>Membros</th><th>Conexão</th><th></th></tr></thead>
-<tbody id="wa-group-rows"><tr><td colspan="5" class="mut">Carregando...</td></tr></tbody></table></div>
-<form id="wa-group-form">
-<div class="frow">
-<div><label for="wa-group-name">Nome do grupo</label><input id="wa-group-name" required placeholder="Ex.: Ofertas do bairro"></div>
-<div><label for="wa-group-niche">Nicho</label><input id="wa-group-niche" placeholder="Ex.: beleza, mercado"></div>
-<div><label for="wa-group-conn">Conexão</label><select id="wa-group-conn"><option value="">Sem conexão por enquanto</option></select></div>
-<div><label for="wa-group-members">Membros (aprox.)</label><input id="wa-group-members" type="number" min="0" step="1"></div>
-<div><label for="wa-group-jid">ID do grupo no WhatsApp (opcional)</label><input id="wa-group-jid" placeholder="Preenchido quando o provedor conectar"></div>
+<div class="card">
+  <div class="card-head"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.5 8.5 0 0 1-12.4 7.5L3 21l2-5.4A8.5 8.5 0 1 1 21 11.5z"/></svg></span>
+  <div><h2>Grupos</h2><p class="sub">Onde as ofertas vão ser divulgadas.</p></div></div>
+  <div id="wa-group-msg"></div>
+  <div class="table-wrap"><table><thead><tr><th>Grupo</th><th>Nicho</th><th>Membros</th><th>Conexão</th><th><span class="sr-only">Ações</span></th></tr></thead>
+  <tbody id="wa-group-rows"><tr><td colspan="5" class="mut">Carregando...</td></tr></tbody></table></div>
+  <div class="divider"></div>
+  <form id="wa-group-form">
+  <div class="frow">
+  <div><label for="wa-group-name">Nome do grupo</label><input id="wa-group-name" required placeholder="Ex.: Ofertas do bairro"></div>
+  <div><label for="wa-group-niche">Nicho</label><input id="wa-group-niche" placeholder="Ex.: beleza, mercado"></div>
+  <div><label for="wa-group-conn">Conexão</label><select id="wa-group-conn"><option value="">Sem conexão por enquanto</option></select></div>
+  <div><label for="wa-group-members">Membros (aprox.)</label><input id="wa-group-members" type="number" min="0" step="1"></div>
+  <div><label for="wa-group-jid">ID do grupo no WhatsApp (opcional)</label><input id="wa-group-jid" placeholder="Preenchido quando o provedor conectar"></div>
+  </div>
+  <button class="btn" type="submit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Adicionar grupo</button>
+  </form>
 </div>
-<button class="btn" style="margin-top:16px" type="submit">Adicionar grupo</button>
-</form>
-<h3>Fila de postagens</h3>
-<div id="wa-queue-msg"></div>
-<div class="table-wrap"><table><thead><tr><th>Grupo</th><th>Post</th><th>Horário</th><th>Status</th><th></th></tr></thead>
-<tbody id="wa-queue-rows"><tr><td colspan="5" class="mut">Carregando...</td></tr></tbody></table></div>
-<form id="wa-queue-form">
-<div class="frow">
-<div><label for="wa-queue-group">Grupo</label><select id="wa-queue-group" required></select></div>
-<div><label for="wa-queue-when">Data e hora</label><input id="wa-queue-when" type="datetime-local" required></div>
-<div><label for="wa-queue-link">Link (opcional)</label><input id="wa-queue-link" type="url" placeholder="https://..."></div>
+<div class="card">
+  <div class="card-head"><span class="card-ico hot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg></span>
+  <div><h2>Fila de postagens</h2><p class="sub">Posts agendados para os grupos, na ordem de envio.</p></div></div>
+  <div id="wa-queue-msg"></div>
+  <div class="table-wrap"><table><thead><tr><th>Grupo</th><th>Post</th><th>Horário</th><th>Status</th><th><span class="sr-only">Ações</span></th></tr></thead>
+  <tbody id="wa-queue-rows"><tr><td colspan="5" class="mut">Carregando...</td></tr></tbody></table></div>
+  <div class="divider"></div>
+  <form id="wa-queue-form">
+  <div class="frow">
+  <div><label for="wa-queue-group">Grupo</label><select id="wa-queue-group" required></select></div>
+  <div><label for="wa-queue-when">Data e hora</label><input id="wa-queue-when" type="datetime-local" required></div>
+  <div><label for="wa-queue-link">Link (opcional)</label><input id="wa-queue-link" type="url" placeholder="https://..."></div>
+  </div>
+  <label for="wa-queue-text">Texto do post</label>
+  <textarea id="wa-queue-text" required maxlength="4000" placeholder="Escreva a oferta do jeito que ela vai para o grupo..."></textarea>
+  <button class="btn" type="submit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 3 10.5 13.5M21 3l-6.8 18-3.7-7.5L3 9.8z"/></svg>Agendar post</button>
+  </form>
 </div>
-<label for="wa-queue-text">Texto do post</label>
-<textarea id="wa-queue-text" required maxlength="4000" placeholder="Escreva a oferta do jeito que ela vai para o grupo..."></textarea>
-<button class="btn" style="margin-top:16px" type="submit">Agendar post</button>
-</form>
 </section>
-<section class="card" id="afiliados" hidden>
-<h2>Afiliados</h2>
-<p class="mut">Cada afiliado tem seu grupo (ex.: grupo 17) e sua comissão. A venda registrada entra no acumulado dele.</p>
-<div id="aff-msg"></div>
-<div class="table-wrap"><table><thead><tr><th>Afiliado</th><th>Grupo</th><th>Comissão</th><th>Vendas</th><th>Acumulado</th><th>A receber</th></tr></thead>
-<tbody id="aff-rows"><tr><td colspan="6" class="mut">Carregando...</td></tr></tbody></table></div>
-<form id="aff-form">
-<div class="frow">
-<div><label for="aff-name">Nome do afiliado</label><input id="aff-name" required autocomplete="off"></div>
-<div><label for="aff-email">E-mail</label><input id="aff-email" type="email" autocomplete="off"></div>
-<div><label for="aff-wa">WhatsApp</label><input id="aff-wa" type="tel" placeholder="(27) 99999-9999"></div>
-<div><label for="aff-pct">Comissão %</label><input id="aff-pct" type="number" min="0" max="100" step="0.01" value="10" required></div>
-<div><label for="aff-group">Nº do grupo (vazio = próximo)</label><input id="aff-group" type="number" min="1" step="1"></div>
+
+<section id="afiliados" hidden>
+<div class="card">
+  <div class="card-head"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><path d="M16 5.2a3.5 3.5 0 0 1 0 6.1M18.5 14.9c1.7.8 2.5 2.4 2.5 5.1"/></svg></span>
+  <div><h2>Afiliados</h2><p class="sub">Cada afiliado tem seu grupo (ex.: grupo 17) e sua comissão. A venda registrada entra no acumulado dele.</p></div></div>
+  <div id="aff-msg"></div>
+  <div class="table-wrap"><table><thead><tr><th>Afiliado</th><th>Grupo</th><th>Comissão</th><th>Vendas</th><th>Acumulado</th><th>A receber</th></tr></thead>
+  <tbody id="aff-rows"><tr><td colspan="6" class="mut">Carregando...</td></tr></tbody></table></div>
+  <div class="divider"></div>
+  <h3>Novo afiliado</h3>
+  <form id="aff-form">
+  <div class="frow">
+  <div><label for="aff-name">Nome do afiliado</label><input id="aff-name" required autocomplete="off"></div>
+  <div><label for="aff-email">E-mail</label><input id="aff-email" type="email" autocomplete="off"></div>
+  <div><label for="aff-wa">WhatsApp</label><input id="aff-wa" type="tel" placeholder="(27) 99999-9999"></div>
+  <div><label for="aff-pct">Comissão %</label><input id="aff-pct" type="number" min="0" max="100" step="0.01" value="10" required></div>
+  <div><label for="aff-group">Nº do grupo (vazio = próximo)</label><input id="aff-group" type="number" min="1" step="1"></div>
+  </div>
+  <button class="btn" type="submit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Adicionar afiliado</button>
+  </form>
 </div>
-<button class="btn" style="margin-top:16px" type="submit">Adicionar afiliado</button>
-</form>
 </section>
-<section class="card" id="anuncios" hidden>
-<h2>Banco de anúncios</h2>
-<p class="mut">Ofertas que os afiliados divulgam. Cole o link do marketplace.</p>
-<div id="ad-msg"></div>
-<div class="table-wrap"><table><thead><tr><th>Anúncio</th><th>Marketplace</th><th>Preço</th></tr></thead>
-<tbody id="ad-rows"><tr><td colspan="3" class="mut">Carregando...</td></tr></tbody></table></div>
-<form id="ad-form">
-<div class="frow">
-<div><label for="ad-title">Título</label><input id="ad-title" required></div>
-<div><label for="ad-market">Marketplace</label><select id="ad-market"><option value="shopee">Shopee</option><option value="tiktok">TikTok Shop</option><option value="mercado_livre">Mercado Livre</option><option value="outro">Outro</option></select></div>
-<div><label for="ad-price">Preço (R$)</label><input id="ad-price" type="number" min="0" step="0.01" placeholder="49,90"></div>
-<div><label for="ad-url">Link do produto</label><input id="ad-url" type="url" placeholder="https://..."></div>
+
+<section id="anuncios" hidden>
+<div class="card">
+  <div class="card-head"><span class="card-ico hot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11v3l4 1 11 5V5L7 10l-4 1z"/><path d="M7 15v4a2 2 0 0 0 4 0v-3.2"/><path d="M18 9a4 4 0 0 1 0 7"/></svg></span>
+  <div><h2>Banco de anúncios</h2><p class="sub">Ofertas que os afiliados divulgam. Cole o link do marketplace.</p></div></div>
+  <div id="ad-msg"></div>
+  <div class="table-wrap"><table><thead><tr><th>Anúncio</th><th>Marketplace</th><th>Preço</th></tr></thead>
+  <tbody id="ad-rows"><tr><td colspan="3" class="mut">Carregando...</td></tr></tbody></table></div>
+  <div class="divider"></div>
+  <h3>Novo anúncio</h3>
+  <form id="ad-form">
+  <div class="frow">
+  <div><label for="ad-title">Título</label><input id="ad-title" required></div>
+  <div><label for="ad-market">Marketplace</label><select id="ad-market"><option value="shopee">Shopee</option><option value="tiktok">TikTok Shop</option><option value="mercado_livre">Mercado Livre</option><option value="outro">Outro</option></select></div>
+  <div><label for="ad-price">Preço (R$)</label><input id="ad-price" type="number" min="0" step="0.01" placeholder="49,90"></div>
+  <div><label for="ad-url">Link do produto</label><input id="ad-url" type="url" placeholder="https://..."></div>
+  </div>
+  <button class="btn" type="submit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Adicionar anúncio</button>
+  </form>
 </div>
-<button class="btn" style="margin-top:16px" type="submit">Adicionar anúncio</button>
-</form>
 </section>
-<section class="card" id="vendas" hidden>
-<h2>Registrar venda de afiliado</h2>
-<p class="mut">Informe o número do grupo que vendeu. A comissão é calculada pelo percentual do afiliado.</p>
-<div id="sale-msg"></div>
-<form id="sale-form">
-<div class="frow">
-<div><label for="sale-group">Nº do grupo</label><input id="sale-group" type="number" min="1" step="1" required></div>
-<div><label for="sale-title">Produto vendido</label><input id="sale-title" required></div>
-<div><label for="sale-amount">Valor da venda (R$)</label><input id="sale-amount" type="number" min="0" step="0.01" required></div>
-<div><label for="sale-market">Marketplace</label><select id="sale-market"><option value="shopee">Shopee</option><option value="tiktok">TikTok Shop</option><option value="mercado_livre">Mercado Livre</option><option value="outro">Outro</option></select></div>
+
+<section id="vendas" hidden>
+<div class="card">
+  <div class="card-head"><span class="card-ico hot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 6.5v11M15 8.6c-.6-1-1.7-1.5-3-1.5-1.8 0-3 .9-3 2.2 0 3 6.2 1.6 6.2 4.3 0 1.3-1.4 2.2-3.2 2.2-1.4 0-2.6-.6-3.2-1.7"/></svg></span>
+  <div><h2>Registrar venda de afiliado</h2><p class="sub">Informe o número do grupo que vendeu. A comissão é calculada pelo percentual do afiliado e entra no acumulado dele.</p></div></div>
+  <div id="sale-msg"></div>
+  <form id="sale-form">
+  <div class="frow">
+  <div><label for="sale-group">Nº do grupo</label><input id="sale-group" type="number" min="1" step="1" required></div>
+  <div><label for="sale-title">Produto vendido</label><input id="sale-title" required></div>
+  <div><label for="sale-amount">Valor da venda (R$)</label><input id="sale-amount" type="number" min="0" step="0.01" required></div>
+  <div><label for="sale-market">Marketplace</label><select id="sale-market"><option value="shopee">Shopee</option><option value="tiktok">TikTok Shop</option><option value="mercado_livre">Mercado Livre</option><option value="outro">Outro</option></select></div>
+  </div>
+  <button class="btn" type="submit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Registrar venda</button>
+  </form>
 </div>
-<button class="btn" style="margin-top:16px" type="submit">Registrar venda</button>
-</form>
 </section>
 </main>
 </div>
+<style>.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}</style>
 <script>
+
 const $=id=>document.getElementById(id);
 let csrf='';
 const PLAN_NAMES={free:'Free',ini:'Iniciante',pro:'Pro',cre:'Creators',emp:'Empresarial'};
@@ -224,6 +357,8 @@ const PLAN_NAMES={free:'Free',ini:'Iniciante',pro:'Pro',cre:'Creators',emp:'Empr
     $('user-email').textContent=(d.user&&d.user.email)||'—';
     $('side-tenant').textContent=(d.tenant&&d.tenant.name)||'Minha conta';
     $('side-email').textContent=(d.user&&d.user.email)||'';
+    $('side-avatar').textContent=(((d.tenant&&d.tenant.name)||'M').trim()[0]||'M').toUpperCase();
+    $('top-plan-badge').textContent='Plano '+planName;
     loadWhatsApp();loadAffiliates();loadAds();
   }catch(e){location.href='/login.html';}
 })();
@@ -236,16 +371,20 @@ async function api(path,opts){
   if(!r.ok) throw new Error(d.error||('HTTP '+r.status));
   return d;
 }
-function msg(id,text,ok){const el=$(id);el.className=ok?'ok':'err';el.textContent=text;}
+const ALERT_ICO={ok:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/></svg>',err:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.3v.2"/></svg>'};
+function msg(id,text,ok){const el=$(id);el.className='alert '+(ok?'alert-ok':'alert-err');el.innerHTML=(ok?ALERT_ICO.ok:ALERT_ICO.err)+'<span>'+esc(text)+'</span>';}
+const EMPTY_ICO='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 13l2.5-8h11L20 13v6a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19z"/><path d="M4 13h5l1.2 2h3.6L15 13h5"/></svg>';
+function emptyRow(cols,title,text){return '<tr><td colspan="'+cols+'"><div class="empty"><span class="empty-ico">'+EMPTY_ICO+'</span><b>'+title+'</b><p>'+text+'</p></div></td></tr>';}
+function badge(status,map){const m=map[status]||['b-mut',status];return '<span class="badge '+m[0]+'">'+esc(m[1])+'</span>';}
 const fmtDate=v=>v?new Date(v).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}):'—';
-const CONN_STATUS={disconnected:'Aguardando provedor',connected:'Conectado',error:'Erro na conexão'};
-const QUEUE_STATUS={queued:'Na fila',sent:'Enviado',failed:'Falhou',skipped:'Pulado',cancelled:'Cancelado'};
+const CONN_STATUS={disconnected:['b-warn','Aguardando provedor'],connected:['b-ok','Conectado'],error:['b-err','Erro na conexão']};
+const QUEUE_STATUS={queued:['b-blue','Na fila'],sent:['b-ok','Enviado'],failed:['b-err','Falhou'],skipped:['b-mut','Pulado'],cancelled:['b-mut','Cancelado']};
 let waConns=null,waGroups=null,waQueue=null,affRows=null,adRows=null,planName='—';
 async function loadWhatsApp(){await loadWaConns();await loadWaGroups();await loadWaQueue();}
 async function loadWaConns(){
   try{
     waConns=await api('/api/whatsapp-connections');renderOverview();
-    $('wa-conn-rows').innerHTML=waConns.length?waConns.map(c=>'<tr><td><b>'+esc(c.label)+'</b></td><td>'+esc(c.phone||'—')+'</td><td>'+esc(CONN_STATUS[c.status]||c.status)+'</td><td><button class="del" type="button" data-del-conn="'+c.id+'">Excluir</button></td></tr>').join(''):'<tr><td colspan="4" class="mut">Nenhuma conexão ainda — cadastre o primeiro número abaixo.</td></tr>';
+    $('wa-conn-rows').innerHTML=waConns.length?waConns.map(c=>'<tr><td><b>'+esc(c.label)+'</b></td><td>'+esc(c.phone||'—')+'</td><td>'+badge(c.status,CONN_STATUS)+'</td><td><button class="del" type="button" data-del-conn="'+c.id+'">Excluir</button></td></tr>').join(''):emptyRow(4,'Nenhuma conexão ainda','Cadastre o primeiro número de WhatsApp no formulário abaixo para começar a divulgar.');
     $('wa-group-conn').innerHTML='<option value="">Sem conexão por enquanto</option>'+waConns.map(c=>'<option value="'+c.id+'">'+esc(c.label)+(c.phone?' — '+esc(c.phone):'')+'</option>').join('');
   }catch(e){$('wa-conn-rows').innerHTML='<tr><td colspan="4" class="err">'+esc(e.message)+'</td></tr>';}
 }
@@ -253,7 +392,7 @@ async function loadWaGroups(){
   try{
     waGroups=await api('/api/whatsapp-groups');renderOverview();
     const connName=id=>{const c=waConns.find(x=>x.id===id);return c?c.label:'—';};
-    $('wa-group-rows').innerHTML=waGroups.length?waGroups.map(g=>'<tr><td><b>'+esc(g.name)+'</b></td><td>'+esc(g.niche||'—')+'</td><td>'+Number(g.member_count||0).toLocaleString('pt-BR')+'</td><td>'+esc(connName(g.connection_id))+'</td><td><button class="del" type="button" data-del-group="'+g.id+'">Excluir</button></td></tr>').join(''):'<tr><td colspan="5" class="mut">Nenhum grupo ainda — crie o primeiro abaixo.</td></tr>';
+    $('wa-group-rows').innerHTML=waGroups.length?waGroups.map(g=>'<tr><td><b>'+esc(g.name)+'</b></td><td>'+esc(g.niche||'—')+'</td><td>'+Number(g.member_count||0).toLocaleString('pt-BR')+'</td><td>'+esc(connName(g.connection_id))+'</td><td><button class="del" type="button" data-del-group="'+g.id+'">Excluir</button></td></tr>').join(''):emptyRow(5,'Nenhum grupo ainda','Crie o primeiro grupo abaixo e ligue ele a uma conexão.');
     $('wa-queue-group').innerHTML=waGroups.length?waGroups.map(g=>'<option value="'+g.id+'">'+esc(g.name)+'</option>').join(''):'<option value="">Cadastre um grupo primeiro</option>';
   }catch(e){$('wa-group-rows').innerHTML='<tr><td colspan="5" class="err">'+esc(e.message)+'</td></tr>';}
 }
@@ -261,7 +400,7 @@ async function loadWaQueue(){
   try{
     const rows=await api('/api/queue');waQueue=rows;renderOverview();
     const groupName=id=>{const g=waGroups.find(x=>x.id===id);return g?g.name:'Grupo removido';};
-    $('wa-queue-rows').innerHTML=rows.length?rows.map(q=>'<tr><td>'+esc(groupName(q.group_id))+'</td><td>'+esc(String(q.content||'').slice(0,90))+(String(q.content||'').length>90?'…':'')+(q.link_url?'<br><a href="'+esc(q.link_url)+'" target="_blank" rel="noopener">link</a>':'')+(q.last_error?'<br><span class="err">'+esc(q.last_error)+'</span>':'')+'</td><td>'+fmtDate(q.scheduled_at)+'</td><td>'+esc(QUEUE_STATUS[q.status]||q.status)+(q.priority?' (urgente)':'')+'</td><td>'+(q.status==='queued'?'<button class="del" type="button" data-cancel-queue="'+q.id+'">Cancelar</button>':'')+'</td></tr>').join(''):'<tr><td colspan="5" class="mut">Fila vazia — agende o primeiro post abaixo.</td></tr>';
+    $('wa-queue-rows').innerHTML=rows.length?rows.map(q=>'<tr><td>'+esc(groupName(q.group_id))+'</td><td>'+esc(String(q.content||'').slice(0,90))+(String(q.content||'').length>90?'…':'')+(q.link_url?'<br><a href="'+esc(q.link_url)+'" target="_blank" rel="noopener">link</a>':'')+(q.last_error?'<br><span class="err">'+esc(q.last_error)+'</span>':'')+'</td><td>'+fmtDate(q.scheduled_at)+'</td><td>'+badge(q.status,QUEUE_STATUS)+(q.priority?' <span class="badge b-warn">urgente</span>':'')+'</td><td>'+(q.status==='queued'?'<button class="del" type="button" data-cancel-queue="'+q.id+'">Cancelar</button>':'')+'</td></tr>').join(''):emptyRow(5,'Fila vazia','Agende o primeiro post abaixo; ele fica guardado até o provedor ser conectado.');
   }catch(e){$('wa-queue-rows').innerHTML='<tr><td colspan="5" class="err">'+esc(e.message)+'</td></tr>';}
 }
 $('wa-conn-form').addEventListener('submit',async(ev)=>{
@@ -300,13 +439,13 @@ document.addEventListener('click',async(ev)=>{
 async function loadAffiliates(){
   try{
     const rows=await api('/api/affiliates');affRows=rows;renderOverview();
-    $('aff-rows').innerHTML=rows.length?rows.map(a=>'<tr><td><b>'+esc(a.name)+'</b>'+(a.email?'<br><span class="mut">'+esc(a.email)+'</span>':'')+'</td><td>'+(a.group_number??'—')+'</td><td>'+Number(a.commission_pct).toLocaleString('pt-BR')+'%</td><td>'+a.sales_count+'<br><span class="mut">'+brl(a.total_sold_cents)+'</span></td><td>'+brl(a.commission_accumulated_cents)+'</td><td><b>'+brl(a.receivable_cents)+'</b>'+(a.paid_total_cents?'<br><span class="mut">pago '+brl(a.paid_total_cents)+'</span>':'')+'</td></tr>').join(''):'<tr><td colspan="6" class="mut">Nenhum afiliado ainda — adicione o primeiro abaixo.</td></tr>';
+    $('aff-rows').innerHTML=rows.length?rows.map(a=>'<tr><td><b>'+esc(a.name)+'</b>'+(a.email?'<br><span class="mut">'+esc(a.email)+'</span>':'')+'</td><td>'+(a.group_number??'—')+'</td><td>'+Number(a.commission_pct).toLocaleString('pt-BR')+'%</td><td>'+a.sales_count+'<br><span class="mut">'+brl(a.total_sold_cents)+'</span></td><td>'+brl(a.commission_accumulated_cents)+'</td><td><b>'+brl(a.receivable_cents)+'</b>'+(a.paid_total_cents?'<br><span class="mut">pago '+brl(a.paid_total_cents)+'</span>':'')+'</td></tr>').join(''):emptyRow(6,'Nenhum afiliado ainda','Adicione o primeiro afiliado abaixo: ele ganha um grupo e uma comissão própria.');
   }catch(e){$('aff-rows').innerHTML='<tr><td colspan="6" class="err">'+esc(e.message)+'</td></tr>';}
 }
 async function loadAds(){
   try{
     const rows=await api('/api/ads');adRows=rows;renderOverview();
-    $('ad-rows').innerHTML=rows.length?rows.map(a=>'<tr><td><b>'+esc(a.title)+'</b>'+(a.product_url?'<br><a href="'+esc(a.product_url)+'" target="_blank" rel="noopener">abrir link</a>':'')+'</td><td>'+esc(a.marketplace)+'</td><td>'+brl(a.price_cents)+'</td></tr>').join(''):'<tr><td colspan="3" class="mut">Nenhum anúncio ainda — adicione a primeira oferta abaixo.</td></tr>';
+    $('ad-rows').innerHTML=rows.length?rows.map(a=>'<tr><td><b>'+esc(a.title)+'</b>'+(a.product_url?'<br><a href="'+esc(a.product_url)+'" target="_blank" rel="noopener">abrir link</a>':'')+'</td><td>'+esc(a.marketplace)+'</td><td>'+brl(a.price_cents)+'</td></tr>').join(''):emptyRow(3,'Nenhum anúncio ainda','Adicione a primeira oferta abaixo para os afiliados divulgarem.');
   }catch(e){$('ad-rows').innerHTML='<tr><td colspan="3" class="err">'+esc(e.message)+'</td></tr>';}
 }
 $('aff-form').addEventListener('submit',async(ev)=>{
@@ -338,6 +477,7 @@ $('logout').addEventListener('click',async()=>{
 });
 // ---------- Dashboard: navegação por seções + visão geral ----------
 const SECTIONS=['visao-geral','whatsapp','afiliados','anuncios','vendas'];
+const PAGE_HEAD={'visao-geral':['Visão geral','O resumo da sua operação de divulgação.'],'whatsapp':['WhatsApp','Conexões, grupos e a fila de postagens.'],'afiliados':['Afiliados','Quem divulga por você, com grupo e comissão próprios.'],'anuncios':['Banco de anúncios','As ofertas prontas para os afiliados divulgarem.'],'vendas':['Registrar venda','Lance a venda pelo número do grupo e a comissão entra no acumulado.']};
 function showSection(id){
   if(!SECTIONS.includes(id)) id='visao-geral';
   SECTIONS.forEach(s=>{const el=$(s);if(el)el.hidden=s!==id;});
@@ -347,10 +487,14 @@ function showSection(id){
     if(on)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');
   });
   if(location.hash!=='#'+id) history.replaceState(null,'','#'+id);
-  $('sidebar').classList.remove('open');
+  $('sidebar').classList.remove('open');$('backdrop').classList.remove('show');
+  const head=PAGE_HEAD[id];if(head){$('page-title').textContent=head[0];$('page-sub').textContent=head[1];}
+  document.title=head[0]+' — Multi Divulgadora';
 }
 document.querySelectorAll('[data-nav]').forEach(a=>a.addEventListener('click',ev=>{ev.preventDefault();showSection(a.dataset.nav);}));
-$('menu-btn').addEventListener('click',()=>$('sidebar').classList.toggle('open'));
+$('menu-btn').addEventListener('click',()=>{const open=$('sidebar').classList.toggle('open');$('backdrop').classList.toggle('show',open);});
+$('backdrop').addEventListener('click',()=>{$('sidebar').classList.remove('open');$('backdrop').classList.remove('show');});
+document.addEventListener('keydown',ev=>{if(ev.key==='Escape'){$('sidebar').classList.remove('open');$('backdrop').classList.remove('show');}});
 showSection((location.hash||'').slice(1)||'visao-geral');
 
 function renderOverview(){
@@ -370,15 +514,16 @@ function renderChart(){
   const box=$('chart-affiliates');if(!box)return;
   const rows=(affRows||[]).filter(a=>Number(a.total_sold_cents)>0)
     .sort((a,b)=>Number(b.total_sold_cents)-Number(a.total_sold_cents)).slice(0,6);
-  if(!rows.length){box.innerHTML='<p class="mut">Sem vendas registradas ainda. Quando uma venda entrar, o ranking por afiliado aparece aqui.</p>';return;}
+  if(!rows.length){box.innerHTML='<div class="empty"><span class="empty-ico">'+EMPTY_ICO+'</span><b>Sem vendas registradas ainda</b><p>Quando uma venda entrar, o ranking dos afiliados que mais vendem aparece aqui.</p></div>';return;}
   const max=Math.max(...rows.map(a=>Number(a.total_sold_cents)));
-  box.innerHTML=rows.map(a=>{
+  box.innerHTML='<div class="chart">'+rows.map((a,i)=>{
     const pct=Math.max(4,Math.round(Number(a.total_sold_cents)/max*100));
-    return '<div class="bar-row"><span class="bar-label">'+esc(a.name)+(a.group_number?' <span class="mut">(grupo '+a.group_number+')</span>':'')+'</span>'
-      +'<span class="bar-track" role="img" aria-label="'+esc(a.name)+': '+brl(a.total_sold_cents)+' em vendas"><span class="bar-fill" style="width:'+pct+'%"></span></span>'
+    return '<div class="bar-row"><span class="bar-rank" aria-hidden="true">'+(i+1)+'</span><span class="bar-label">'+esc(a.name)+(a.group_number?' <span class="mut">(grupo '+a.group_number+')</span>':'')+'</span>'
+      +'<span class="bar-track" role="img" aria-label="'+esc(a.name)+': '+brl(a.total_sold_cents)+' em vendas"><span class="bar-fill" style="--w:'+pct+'%"></span></span>'
       +'<span class="bar-value">'+brl(a.total_sold_cents)+'</span></div>';
-  }).join('');
+  }).join('')+'</div>';
 }
+
 
 </script>
 </body>
