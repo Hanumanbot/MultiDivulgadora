@@ -1,7 +1,8 @@
 -- Multi Divulgadora — esquema Postgres 16
 -- Rode na primeira subida: psql "$DATABASE_URL" -f db/init.sql
 -- (o docker-compose já monta este arquivo em /docker-entrypoint-initdb.d)
--- Login com Google + multi-tenant: 1 conta Google = 1 tenant (conta).
+-- Multi-tenant: cadastro principal por formulário (e-mail + senha);
+-- Google OAuth é só uma opção de login. 1 conta = 1 tenant.
 -- Planos são estáticos no código (server/index.js, PLANS) — não há tabela plans.
 -- Link de pagamento: provider 'manual' por enquanto; a integração Zoop
 -- (subagent) está estacionada e entra depois em POST /api/payment-links.
@@ -22,6 +23,7 @@ CREATE TABLE IF NOT EXISTS users (
   tenant_id INTEGER REFERENCES tenants(id) ON DELETE CASCADE,
   google_sub TEXT UNIQUE,
   email TEXT UNIQUE,
+  password_hash TEXT,
   name TEXT,
   picture TEXT,
   phone TEXT,

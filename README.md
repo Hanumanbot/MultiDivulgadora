@@ -10,8 +10,10 @@ Stack (a mesma do 3D System): **Node 20 vanilla, só a dependência `pg`, HTTP n
 
 | Módulo | Estado no MVP |
 |---|---|
-| Cadastro da home (`POST /api/leads`) | Real — salva no Postgres |
-| Login Google + multi-tenant | Real — 1 conta Google = 1 tenant, sessão 30 dias, só o hash SHA-256 fica no banco |
+| Cadastro da home (`POST /api/auth/register`) | Real — cria tenant + owner (nome, e-mail, WhatsApp e senha) e já entra logado |
+| Leads (`POST /api/leads`) | Real — salva no Postgres (formulário público de interesse) |
+| Login por formulário + multi-tenant | Real — cadastro principal é e-mail + senha (hash scrypt com salt); 1 conta = 1 tenant, sessão 30 dias, só o hash SHA-256 da sessão fica no banco |
+| Login Google (opcional) | Real — só uma opção de login; se o e-mail já tiver conta pelo formulário, o Google é vinculado ao mesmo tenant |
 | Planos + limites (grupos, conexões, revendedores) | Real no servidor — `GET /api/plans`; troca de plano só grava o plano, **sem checkout e sem cobrança** |
 | Produtos, vitrine, revendedores | Real — fluxo do lojista (Fase 1) |
 | IDs de afiliado, espelhamento, modo clone, SubID | **Fase 2 — adiado**: tabelas/rotas existem, mas não são prioridade; não evoluir antes de fechar o fluxo do lojista |
@@ -39,8 +41,10 @@ Anual: −20% no valor mensal. Garantia: 7 dias. Link de pagamento IA em todos o
 
 - `server/index.js` — API completa (único arquivo, como no 3D System)
 - `db/init.sql` — todas as tabelas + seed dos 5 prompts pré-programados
-- `public/index.html` — home ligada ao backend (cadastro → `/api/leads`, planos ← `/api/plans`, gerador de pagamento → `/api/payment-links`)
-- `public/login.html` — login com Google
+- `public/index.html` — home ligada ao backend (cadastro → `/api/auth/register`, planos ← `/api/plans`, gerador de pagamento → `/api/payment-links`)
+- `public/login.html` — entrar/cadastrar por e-mail + senha, com botão do Google como opção
+- `public/app.html` — área logada mínima (tenant, plano, usuário, sair)
+- `db/migrate-password-auth.sql` — migração idempotente da coluna `password_hash` (o servidor também a garante sozinho)
 - `docker-compose.yml`, `Dockerfile`, `nginx.conf`, `deploy.sh`, `scripts/renew-ssl.sh`
 
 ## Rodar localmente
@@ -61,7 +65,11 @@ DATABASE_URL=postgres://usuario:senha@localhost:5432/multidivulgadora npm start
 
 Sem `DATABASE_URL`, o servidor sobe mesmo assim: `GET /api/health` e `GET /api/plans` funcionam sem banco; as demais rotas respondem 503.
 
-## Login com Google (multi-tenant)
+## Cadastro e login (multi-tenant)
+
+O cadastro principal é pelo formulário: `POST /api/auth/register` (nome, e-mail, WhatsApp com DDD e senha de pelo menos 8 caracteres) cria o tenant, o usuário `owner` e a sessão. `POST /api/auth/login` entra com e-mail + senha. A senha é guardada só como hash scrypt com salt por usuário (`scrypt$N$r$p$salt$hash`); conta criada só pelo Google não tem senha e é orientada a entrar pelo Google. A coluna `users.password_hash` entra em `db/init.sql` para bancos novos e, em banco já existente, é garantida de forma idempotente pelo servidor (`ensurePasswordColumn`, `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`) antes do register/login/callback do Google — `db/migrate-password-auth.sql` documenta a mesma migração. Funciona sem credenciais do Google.
+
+### Login com Google (opcional)
 
 1. No Google Cloud Console, crie um ID do cliente OAuth (Aplicativo da Web) e adicione a URI de redirecionamento autorizada exatamente:
    ```
@@ -75,13 +83,13 @@ Sem `DATABASE_URL`, o servidor sobe mesmo assim: `GET /api/health` e `GET /api/p
    SESSION_SECRET=$(openssl rand -hex 32)
    ENCRYPTION_KEY=$(openssl rand -hex 32)
    ```
-3. O primeiro login de um Google novo cria um tenant e o usuário vira `owner`. A sessão dura 30 dias (cookie `session`, HttpOnly, SameSite=Lax, Secure em HTTPS). Sem as credenciais Google, `/auth/google` responde 503. Sem o banco, as rotas protegidas respondem 503.
+3. O primeiro login de um Google novo cria um tenant e o usuário vira `owner`; se já existir conta do formulário com o mesmo e-mail e sem `google_sub`, o Google é vinculado a essa conta/tenant em vez de criar outra. A sessão dura 30 dias (cookie `session`, HttpOnly, SameSite=Lax, Secure em HTTPS). Sem as credenciais Google, `/auth/google` responde 503. Sem o banco, as rotas protegidas respondem 503.
 
 ## Endpoints
 
-Públicos: `GET /api/health`, `GET /api/plans[?period=monthly|annual]`, `POST /api/leads`, `GET /api/vitrine/:slug`. Todo o resto de `/api/*` exige sessão; mutações exigem o header `X-CSRF-Token` (token em `GET /api/auth/me`).
+Públicos: `GET /api/health`, `GET /api/plans[?period=monthly|annual]`, `POST /api/leads`, `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/vitrine/:slug`. Todo o resto de `/api/*` exige sessão; mutações exigem o header `X-CSRF-Token` (token em `GET /api/auth/me`).
 
-- Auth: `GET /auth/google`, `GET /auth/google/callback`, `POST /api/auth/logout`, `GET /api/auth/me` (plano, `is_admin`, `needs_profile_completion`, `csrf_token`, `plan_limits`)
+- Auth: `POST /api/auth/register`, `POST /api/auth/login`, `GET /auth/google`, `GET /auth/google/callback`, `POST /api/auth/logout`, `GET /api/auth/me` (plano, `is_admin`, `needs_profile_completion`, `csrf_token`, `plan_limits`)
 - Perfil/tenant: `GET/PUT /api/profile`, `GET/PUT /api/tenant`, `POST /api/tenant/plan` (só grava o plano; sem checkout)
 - CRUD (tenant isolado, limites de plano no create): `GET/POST/PUT/PATCH/DELETE /api/products`, `/api/affiliate-ids`, `/api/whatsapp-connections`, `/api/whatsapp-groups`, `/api/resellers`
 - Fila: `GET /api/queue[?status=]`, `POST /api/queue`, `POST /api/queue/:id/fura-fila`, `POST /api/queue/:id/cancel`
@@ -108,7 +116,7 @@ Variáveis entre `{{chaves}}` (`{{produto}}`, `{{preco}}`, `{{link}}`, `{{subid}
 - **Limites de plano no servidor:** grupos, conexões e revendedores são contados no banco antes de criar; o front não decide nada sozinho. Admin não é limitado.
 - **Chaves de IA cifradas:** AES-256-GCM com `ENCRYPTION_KEY` (32 bytes em hex). Sem ela, o backend recusa guardar chaves. A chave nunca é devolvida pela API nem aparece em log.
 - **Queries parametrizadas** em tudo; corpo limitado a 1 MB; erros 500 genéricos (`Erro interno — tente novamente`), detalhe só no log.
-- **Rate limiting** em memória por IP: 10 req/min em `/auth/*` e em `POST /api/leads` (também no nginx).
+- **Rate limiting** em memória por IP: 10 req/min em `/auth/*`, em `POST /api/auth/register`, em `POST /api/auth/login` e em `POST /api/leads` (também no nginx).
 - **Cabeçalhos de segurança só no nginx** (para não duplicar).
 - **Fila honesta:** sem `WHATSAPP_PROVIDER_URL`, nada é marcado como enviado; fora do horário de funcionamento o item espera a próxima volta do worker (60s); o intervalo entre envios do grupo é respeitado (o item é reagendado, não descartado).
 
@@ -130,8 +138,8 @@ Variáveis entre `{{chaves}}` (`{{produto}}`, `{{preco}}`, `{{link}}`, `{{subid}
 
 1. `curl http://localhost/api/health` → `{"status":"ok","app":"multidivulgadora","db":"ok",...}`.
 2. `curl http://localhost/api/plans` → 5 planos com preços e limites.
-3. Preencha o cadastro da home → o lead aparece em `GET /api/leads` (login de dono).
-4. Faça login com o Google → `GET /api/auth/me` traz plano `free` e `needs_profile_completion: true` até salvar o telefone.
+3. Preencha o cadastro da home (com senha) → conta criada e redirecionada para `/app.html` já logada.
+4. Saia e entre de novo em `/login.html` com e-mail + senha → `GET /api/auth/me` traz plano `free` (o WhatsApp do cadastro já preenche o telefone). Login com Google é opcional, quando as credenciais estiverem configuradas.
 5. `POST /api/payment-links` sem `manual_url` → status `awaiting_manual_link`, `url: null` (nada falso gerado).
 
 ## Licença

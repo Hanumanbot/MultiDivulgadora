@@ -235,11 +235,11 @@ async function getSession(req) {
   };
 }
 async function requireAuth(req, res) {
-  if (!parseCookies(req).session) { send(res, 401, { error: 'Não autenticado — faça login com o Google' }); return null; }
+  if (!parseCookies(req).session) { send(res, 401, { error: 'Não autenticado — entre com e-mail e senha ou com o Google' }); return null; }
   if (!pool) { send(res, 503, { error: 'Banco de dados não configurado (DATABASE_URL)' }); return null; }
   if (!(await authReady())) { send(res, 503, { error: 'Auth/multi-tenant não instalado no banco — rode db/init.sql' }); return null; }
   const s = await getSession(req);
-  if (!s) { send(res, 401, { error: 'Não autenticado — faça login com o Google' }); return null; }
+  if (!s) { send(res, 401, { error: 'Não autenticado — entre com e-mail e senha ou com o Google' }); return null; }
   return s;
 }
 async function requireAdmin(req, res) {
@@ -259,6 +259,55 @@ function slugify(name) {
   const s = String(name || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
   return s || 'conta';
 }
+
+// ---------- Auth por formulário (e-mail + senha) ----------
+// Cadastro principal é pelo formulário; Google é só uma opção de login.
+// Hash com scrypt nativo, salt por usuário, formato versionado:
+// scrypt$N$r$p$salt$hash (salt e hash em base64).
+const SCRYPT = { N: 16384, r: 8, p: 1, keylen: 64 };
+function scryptAsync(password, salt, keylen, opts) {
+  return new Promise((resolve, reject) => {
+    crypto.scrypt(password, salt, keylen, opts, (err, key) => (err ? reject(err) : resolve(key)));
+  });
+}
+async function hashPassword(password) {
+  const salt = crypto.randomBytes(16);
+  const hash = await scryptAsync(String(password), salt, SCRYPT.keylen, { N: SCRYPT.N, r: SCRYPT.r, p: SCRYPT.p });
+  return ['scrypt', SCRYPT.N, SCRYPT.r, SCRYPT.p, salt.toString('base64'), hash.toString('base64')].join('$');
+}
+async function verifyPassword(password, stored) {
+  try {
+    const parts = String(stored || '').split('$');
+    if (parts.length !== 6 || parts[0] !== 'scrypt') return false;
+    const N = Number(parts[1]); const r = Number(parts[2]); const p = Number(parts[3]);
+    if (!Number.isInteger(N) || !Number.isInteger(r) || !Number.isInteger(p) || N < 1024 || N > 1048576) return false;
+    const salt = Buffer.from(parts[4], 'base64');
+    const expected = Buffer.from(parts[5], 'base64');
+    if (!salt.length || !expected.length) return false;
+    const hash = await scryptAsync(String(password), salt, expected.length, { N, r, p });
+    return hash.length === expected.length && crypto.timingSafeEqual(hash, expected);
+  } catch (e) { return false; }
+}
+// O banco da VPS já existe e db/init.sql não roda de novo: garante a coluna
+// de forma idempotente antes de usar auth por senha (cache após sucesso).
+let passwordColumnReady = false;
+async function ensurePasswordColumn() {
+  if (passwordColumnReady) return true;
+  if (!pool) return false;
+  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT');
+  passwordColumnReady = true;
+  return true;
+}
+async function uniqueSlug(client, name) {
+  const base = slugify(name);
+  let slug = base; let n = 0;
+  for (;;) {
+    const chk = await client.query('SELECT 1 FROM tenants WHERE slug=$1', [slug]);
+    if (!chk.rows.length) return slug;
+    n += 1; slug = base + '-' + n;
+  }
+}
+
 async function findOrCreateGoogleUser(client, profile) {
   const sub = String(profile.sub || '');
   const email = String(profile.email || '').toLowerCase();
@@ -269,13 +318,15 @@ async function findOrCreateGoogleUser(client, profile) {
     await client.query('UPDATE users SET name=$1, picture=$2, email=$3 WHERE id=$4', [name, picture, email, existing.rows[0].id]);
     return { userId: existing.rows[0].id, tenantId: existing.rows[0].tenant_id, tenantName: existing.rows[0].tenant_name };
   }
-  let base = slugify(name);
-  let slug = base; let n = 0;
-  for (;;) {
-    const chk = await client.query('SELECT 1 FROM tenants WHERE slug=$1', [slug]);
-    if (!chk.rows.length) break;
-    n += 1; slug = base + '-' + n;
+  // Conta criada pelo formulário com o mesmo e-mail: vincula o Google a ela
+  // (mesmo tenant), em vez de criar outra e quebrar no UNIQUE de email.
+  const byEmail = await client.query('SELECT u.id, u.tenant_id, u.google_sub, t.name AS tenant_name FROM users u JOIN tenants t ON t.id=u.tenant_id WHERE lower(u.email)=$1', [email]);
+  if (byEmail.rows.length) {
+    if (byEmail.rows[0].google_sub) throw new Error('Este e-mail já está vinculado a outra conta Google');
+    await client.query('UPDATE users SET google_sub=$1, picture=COALESCE($2, picture) WHERE id=$3', [sub, picture, byEmail.rows[0].id]);
+    return { userId: byEmail.rows[0].id, tenantId: byEmail.rows[0].tenant_id, tenantName: byEmail.rows[0].tenant_name };
   }
+  const slug = await uniqueSlug(client, name);
   const tr = await client.query('INSERT INTO tenants (name, slug) VALUES ($1,$2) RETURNING id', [name, slug]);
   const tenantId = tr.rows[0].id;
   const u = await client.query("INSERT INTO users (tenant_id, google_sub, email, name, picture, role) VALUES ($1,$2,$3,$4,$5,'owner') RETURNING id", [tenantId, sub, email, name, picture]);
@@ -357,6 +408,7 @@ async function handle(req, res) {
   const ip = clientIp(req);
   if (p.startsWith('/auth/') && rateLimited(req, res, 'auth:' + ip, 10, 60 * 1000)) return;
   if (p === '/api/leads' && method === 'POST' && rateLimited(req, res, 'leads:' + ip, 10, 60 * 1000)) return;
+  if ((p === '/api/auth/register' || p === '/api/auth/login') && method === 'POST' && rateLimited(req, res, 'auth:' + ip, 10, 60 * 1000)) return;
 
   // --- Saúde (pública, funciona sem banco) ---
   if (p === '/api/health' && method === 'GET') {
@@ -419,6 +471,7 @@ async function handle(req, res) {
       if (!tokens.access_token) return send(res, 500, 'Google não retornou access_token', 'text');
       const profile = await httpsJson('https://www.googleapis.com/oauth2/v3/userinfo', { headers: { Authorization: 'Bearer ' + tokens.access_token } });
       if (!profile.sub || !profile.email) return send(res, 500, 'Google não retornou perfil (sub/email)', 'text');
+      await ensurePasswordColumn();
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
@@ -435,6 +488,63 @@ async function handle(req, res) {
         return res.end();
       } catch (e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
     } catch (e) { console.error('[auth] falha no login com Google:', e && e.message ? e.message : e); return send(res, 500, 'Falha no login com Google — tente novamente', 'text'); }
+  }
+
+  // --- Cadastro por formulário (principal): cria tenant + owner ---
+  if (p === '/api/auth/register' && method === 'POST') {
+    if (!requireDb(res)) return;
+    try {
+      if (!(await authReady())) return send(res, 503, { error: 'Auth/multi-tenant não instalado no banco — rode db/init.sql' });
+      const body = await readJson(req, 256 * 1024);
+      const name = typeof body.name === 'string' ? body.name.trim() : '';
+      const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+      const wa = digits(body.whatsapp);
+      const password = typeof body.password === 'string' ? body.password : '';
+      if (name.length < 2 || name.length > 120) return send(res, 400, { error: 'Informe o nome completo' });
+      if (!validEmail(email)) return send(res, 400, { error: 'Informe um e-mail válido' });
+      if (wa.length < 10 || wa.length > 11) return send(res, 400, { error: 'Informe o WhatsApp com DDD (10 ou 11 dígitos)' });
+      if (password.length < 8 || password.length > 200) return send(res, 400, { error: 'A senha precisa ter pelo menos 8 caracteres' });
+      await ensurePasswordColumn();
+      const passwordHash = await hashPassword(password);
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const dup = await client.query('SELECT 1 FROM users WHERE lower(email)=$1', [email]);
+        if (dup.rows.length) { await client.query('ROLLBACK'); return send(res, 409, { error: 'Este e-mail já tem conta — faça login para entrar' }); }
+        const slug = await uniqueSlug(client, name);
+        const tr = await client.query('INSERT INTO tenants (name, slug) VALUES ($1,$2) RETURNING id', [name, slug]);
+        const tenantId = tr.rows[0].id;
+        const u = await client.query("INSERT INTO users (tenant_id, email, name, phone, password_hash, role) VALUES ($1,$2,$3,$4,$5,'owner') RETURNING id", [tenantId, email, name, wa, passwordHash]);
+        await client.query('UPDATE tenants SET owner_user_id=$1 WHERE id=$2', [u.rows[0].id, tenantId]);
+        const sess = await createSession(client, u.rows[0].id, tenantId);
+        await client.query('COMMIT');
+        res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8', 'Set-Cookie': cookieHeader('session', sess.token, req, SESSION_DAYS * 24 * 60 * 60, '/') });
+        return res.end(JSON.stringify({ ok: true, redirect: '/app.html' }));
+      } catch (e) {
+        try { await client.query('ROLLBACK'); } catch (_) {}
+        if (e && e.code === '23505') return send(res, 409, { error: 'Este e-mail já tem conta — faça login para entrar' });
+        throw e;
+      } finally { client.release(); }
+    } catch (e) { return serverError(res, e); }
+  }
+  // --- Login por e-mail + senha ---
+  if (p === '/api/auth/login' && method === 'POST') {
+    if (!requireDb(res)) return;
+    try {
+      if (!(await authReady())) return send(res, 503, { error: 'Auth/multi-tenant não instalado no banco — rode db/init.sql' });
+      const body = await readJson(req, 256 * 1024);
+      const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+      const password = typeof body.password === 'string' ? body.password : '';
+      if (!validEmail(email) || !password) return send(res, 400, { error: 'Informe e-mail e senha' });
+      await ensurePasswordColumn();
+      const r = await query('SELECT id, tenant_id, password_hash FROM users WHERE lower(email)=$1', [email]);
+      if (!r.rows.length) return send(res, 401, { error: 'E-mail ou senha incorretos' });
+      if (!r.rows[0].password_hash) return send(res, 401, { error: 'Esta conta entra com o Google — use o botão "Entrar com o Google"' });
+      if (!(await verifyPassword(password, r.rows[0].password_hash))) return send(res, 401, { error: 'E-mail ou senha incorretos' });
+      const sess = await createSession(pool, r.rows[0].id, r.rows[0].tenant_id);
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Set-Cookie': cookieHeader('session', sess.token, req, SESSION_DAYS * 24 * 60 * 60, '/') });
+      return res.end(JSON.stringify({ ok: true, redirect: '/app.html' }));
+    } catch (e) { return serverError(res, e); }
   }
   if (p === '/api/auth/me' && method === 'GET') {
     if (!pool) return send(res, 503, { error: 'Banco de dados não configurado (DATABASE_URL)' });
@@ -466,8 +576,8 @@ async function handle(req, res) {
   }
 
   // --- Guarda: /api/* exige sessão, exceto health, plans, POST /api/leads,
-  // vitrine pública, /api/auth/me e /api/auth/logout ---
-  const isPublicApi = p === '/api/health' || p === '/api/plans' || (p === '/api/leads' && method === 'POST') || (vitrineMatch && method === 'GET') || p === '/api/auth/me' || p === '/api/auth/logout';
+  // vitrine pública, /api/auth/me, /api/auth/logout, register e login ---
+  const isPublicApi = p === '/api/health' || p === '/api/plans' || (p === '/api/leads' && method === 'POST') || (vitrineMatch && method === 'GET') || p === '/api/auth/me' || p === '/api/auth/logout' || ((p === '/api/auth/register' || p === '/api/auth/login') && method === 'POST');
   if (p.startsWith('/api/') && !isPublicApi) {
     const s = await requireAuth(req, res);
     if (!s) return;

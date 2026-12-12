@@ -302,7 +302,9 @@ footer b{color:#fff;display:block;margin-bottom:8px}footer a{display:block;text-
     <label for="sn">Nome completo</label><input id="sn" required autocomplete="name">
     <label for="se">E-mail</label><input id="se" type="email" required autocomplete="email">
     <label for="sw">WhatsApp</label><input id="sw" type="tel" required autocomplete="tel" placeholder="(27) 99999-9999">
+    <label for="sp">Senha</label><input id="sp" type="password" required minlength="8" autocomplete="new-password" placeholder="Mínimo de 8 caracteres">
     <button class="btn pri" style="width:100%;margin-top:20px">Começar</button>
+    <p style="margin-top:14px;text-align:center">Já tem conta? <a href="/login.html">Entrar</a></p>
     <p class="ok" id="sok"></p>
   </form>
 </div></section>
@@ -461,11 +463,12 @@ document.querySelectorAll('.cp').forEach(b=>b.onclick=async()=>{try{await naviga
 $('#sf').addEventListener('submit',async e=>{e.preventDefault();const f=e.target;if(!f.checkValidity()){f.reportValidity();return}
  const ok=$('#sok');ok.style.display='block';ok.textContent='Enviando...';
  try{
-  const r=await fetch('/api/leads',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:$('#sn').value.trim(),email:$('#se').value.trim(),whatsapp:$('#sw').value.trim()})});
+  const r=await fetch('/api/auth/register',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:$('#sn').value.trim(),email:$('#se').value.trim(),whatsapp:$('#sw').value.trim(),password:$('#sp').value})});
   const d=await r.json().catch(()=>({}));
   if(!r.ok) throw new Error(d.error||('HTTP '+r.status));
-  ok.textContent=`Pronto, ${$('#sn').value.split(' ')[0]}! Recebemos seu cadastro. Em breve você recebe o acesso no e-mail e no WhatsApp.`;f.reset();
- }catch(err){ ok.textContent='Não foi possível enviar o cadastro: '+(err&&err.message?err.message:err)+'. Tente novamente ou fale no WhatsApp.'; }});
+  ok.textContent='Conta criada! Entrando...';
+  location.href=d.redirect||'/app.html';
+ }catch(err){ ok.textContent='Não foi possível criar a conta: '+(err&&err.message?err.message:err); }});
 $('#fwa').href=$('#wab').href=wa('Olá! Quero saber mais sobre a Multi Divulgadora.');
 $('#fwa').textContent='WhatsApp +'+CONFIG.whatsapp.replace(/^(\d{2})(\d{2})(\d{5})(\d{4})$/,'$1 ($2) $3-$4');
 $('#yr').textContent=new Date().getFullYear();
