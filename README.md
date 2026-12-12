@@ -1,6 +1,6 @@
 # Multi Divulgadora — Backend MVP
 
-**Foco (decidido 10/12/2026): Fase 1 é a solução para o lojista no WhatsApp** — produto próprio, link de pagamento, revendedores/representantes, post de IA para produto próprio, grupos e fila no WhatsApp. **Marketplaces/afiliados ficam para a Fase 2, depois**: IDs de afiliado, espelhamento, modo clone e SubID já existem no código/banco, mas não são prioridade e não devem ser evoluídos antes de fechar o fluxo do lojista.
+**Foco:** solução para o lojista no WhatsApp (produto próprio, link de pagamento, revendedores, grupos e fila) **e, desde 12/12/2026, a base da solução de afiliados** — banco de anúncios, afiliado identificado pelo grupo, comissão individual e acumulado. As integrações de marketplace (Shopee, TikTok Shop, Mercado Livre) entram depois via API de desenvolvedor; a base de afiliados não depende de credencial de marketplace (venda manual/importada).
 
 Automação de vendas no WhatsApp com IA para lojistas com revendedores e representantes (e, na Fase 2, afiliados de marketplaces). A plataforma escreve o post, coloca o link de afiliado ou de pagamento e envia para os grupos no horário escolhido.
 
@@ -16,7 +16,8 @@ Stack (a mesma do 3D System): **Node 20 vanilla, só a dependência `pg`, HTTP n
 | Login Google (opcional) | Real — só uma opção de login; se o e-mail já tiver conta pelo formulário, o Google é vinculado ao mesmo tenant |
 | Planos + limites (grupos, conexões, revendedores) | Real no servidor — `GET /api/plans`; troca de plano só grava o plano, **sem checkout e sem cobrança** |
 | Produtos, vitrine, revendedores | Real — fluxo do lojista (Fase 1) |
-| IDs de afiliado, espelhamento, modo clone, SubID | **Fase 2 — adiado**: tabelas/rotas existem, mas não são prioridade; não evoluir antes de fechar o fluxo do lojista |
+| Solução de afiliados (banco de anúncios, grupo, comissão, acumulado) | Real a base — afiliados com comissão individual e número de grupo único, `ad_catalog`, vendas manuais com comissão calculada e snapshot, payouts manuais; **sem limite de plano nesta base**. Integração Shopee/TikTok/Mercado Livre ainda não: venda é registrada manual/importada (`external_order_id` único evita duplicar) |
+| IDs de afiliado, espelhamento, modo clone, SubID | Tabelas/rotas existem; integração de marketplace entra depois |
 | Conexão de IA do cliente (BYOK) + prompts pré-programados | Real — a chave fica cifrada (AES-256-GCM); sem conexão, `POST /api/posts/generate` usa o modelo local e responde `fallback:true` (nunca finge que foi IA) |
 | WhatsApp: conexões, grupos, fila (intervalo 1–30 min, fura-fila, horário de funcionamento) | Real a fila; o envio depende de `WHATSAPP_PROVIDER_URL` — **sem ele, os itens ficam em `queued` e nada é marcado como enviado** |
 | Link de pagamento | **Placeholder manual** — `POST /api/payment-links` aceita `manual_url` (status `active`) ou fica `awaiting_manual_link`. Nenhum link é gerado automaticamente e nenhum link falso é inventado |
@@ -43,7 +44,9 @@ Anual: −20% no valor mensal. Garantia: 7 dias. Link de pagamento IA em todos o
 - `db/init.sql` — todas as tabelas + seed dos 5 prompts pré-programados
 - `public/index.html` — home ligada ao backend (cadastro → `/api/auth/register`, planos ← `/api/plans`, gerador de pagamento → `/api/payment-links`)
 - `public/login.html` — entrar/cadastrar por e-mail + senha, com botão do Google como opção
-- `public/app.html` — área logada mínima (tenant, plano, usuário, sair)
+- `public/app.html` — área logada (tenant, plano, usuário, sair + seção de afiliados: lista com acumulado, criar afiliado/anúncio, registrar venda)
+- `public/afiliado.html` — página pública do programa de afiliados (tudo pronto, só divulgar; sem promessa de ganho)
+- `db/migrate-affiliates.sql` — migração idempotente da solução de afiliados (o servidor também a garante sozinho)
 - `db/migrate-password-auth.sql` — migração idempotente da coluna `password_hash` (o servidor também a garante sozinho)
 - `docker-compose.yml`, `Dockerfile`, `nginx.conf`, `deploy.sh`, `scripts/renew-ssl.sh`
 
@@ -97,6 +100,7 @@ Públicos: `GET /api/health`, `GET /api/plans[?period=monthly|annual]`, `POST /a
 - IA do cliente: `GET/PUT/DELETE /api/ai/connection` (nunca devolve a chave), `POST /api/ai/connection/test`, `GET /api/ai/prompts`, `PUT /api/ai/prompts/:key` (owner)
 - Pagamento (placeholder): `GET/POST /api/payment-links`, `DELETE /api/payment-links/:id`
 - Vitrine: `GET/PUT /api/vitrine` (configuração), `GET /api/vitrine/:slug` (pública)
+- Afiliados (lojista, tenant isolado): `GET/PUT /api/affiliate-program` (programa ligado/desligado, taxa única de entrada opcional em centavos — só configuração, sem cobrança ainda), CRUD `/api/affiliates` (listagem já traz vendas, total vendido, comissão acumulada/pendente, pago e a receber; `group_number` omitido = próximo número livre), `GET /api/affiliates/:id/summary` (acumulado + mix de produtos do mais ao menos vendido), CRUD `/api/ads` (banco de anúncios; separado de `products`, que é produto próprio do lojista), `POST /api/affiliate-sales {affiliate_id|group_number, ad_id?, product_title?, sale_amount_cents?, marketplace?, external_order_id?, status?}` (comissão = base × % do afiliado, com snapshot do %; base é `commission_base_cents` do anúncio quando o valor não é informado), `GET /api/affiliate-sales[?affiliate_id=&status=&marketplace=]`, `PATCH /api/affiliate-sales/:id {status}` (cancelada sai do acumulado), `GET/POST /api/affiliate-payouts` (registro manual/Zoop de pagamento; a receber = comissão acumulada não cancelada − pago)
 - Admin (só `usemultihub@gmail.com`, 403 para os demais): `GET /api/admin/subscribers`, `GET /api/leads`, `PUT /api/leads/:id`
 
 ## Prompts pré-programados (seed em `db/init.sql`)

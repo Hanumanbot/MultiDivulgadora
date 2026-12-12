@@ -298,6 +298,44 @@ async function ensurePasswordColumn() {
   passwordColumnReady = true;
   return true;
 }
+// --- Solução de afiliados (base sem credencial de marketplace) ---
+// Banco da VPS já existe e init.sql não roda de novo: garante o schema de
+// forma idempotente antes do primeiro uso (cache após sucesso), igual à
+// coluna de senha. DDL idêntico a db/migrate-affiliates.sql.
+let affiliateSchemaReady = false;
+async function ensureAffiliateSchema() {
+  if (affiliateSchemaReady) return true;
+  if (!pool) return false;
+  await pool.query("-- --- Solu\u00e7\u00e3o de afiliados (base, sem credencial de marketplace) ---\n-- O lojista cadastra afiliados (cada um com seu grupo, ex. grupo 17, e sua\n-- comiss\u00e3o individual), um banco de an\u00fancios para divulgar e registra as\n-- vendas (manual hoje; importa\u00e7\u00e3o de marketplace depois, sem duplicar pelo\n-- external_order_id). Pagamento ao afiliado \u00e9 manual/Zoop depois\n-- (affiliate_payouts \u00e9 s\u00f3 o registro). Sem limite de plano nesta base.\nALTER TABLE tenants ADD COLUMN IF NOT EXISTS affiliate_enabled BOOLEAN NOT NULL DEFAULT true;\nALTER TABLE tenants ADD COLUMN IF NOT EXISTS affiliate_entry_fee_enabled BOOLEAN NOT NULL DEFAULT false;\nALTER TABLE tenants ADD COLUMN IF NOT EXISTS affiliate_entry_fee_cents INTEGER NOT NULL DEFAULT 0 CHECK (affiliate_entry_fee_cents >= 0);\n\nCREATE TABLE IF NOT EXISTS affiliates (\n  id SERIAL PRIMARY KEY,\n  tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,\n  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,\n  name TEXT NOT NULL,\n  email TEXT,\n  whatsapp TEXT,\n  commission_pct NUMERIC(6,2) NOT NULL DEFAULT 0 CHECK (commission_pct >= 0 AND commission_pct <= 100),\n  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','paused')),\n  group_number INTEGER CHECK (group_number > 0),\n  group_label TEXT,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),\n  UNIQUE (tenant_id, group_number)\n);\nCREATE UNIQUE INDEX IF NOT EXISTS idx_affiliates_tenant_email ON affiliates(tenant_id, lower(email)) WHERE email IS NOT NULL AND email <> '';\nCREATE INDEX IF NOT EXISTS idx_affiliates_tenant ON affiliates(tenant_id);\n\n-- Banco de an\u00fancios: ofertas de marketplace para o afiliado divulgar.\n-- Separado de products (produto pr\u00f3prio do lojista, com tipo/vitrine):\n-- aqui o essencial \u00e9 t\u00edtulo, imagem, link do marketplace e pre\u00e7o.\nCREATE TABLE IF NOT EXISTS ad_catalog (\n  id SERIAL PRIMARY KEY,\n  tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,\n  title TEXT NOT NULL,\n  description TEXT,\n  image_url TEXT,\n  product_url TEXT,\n  marketplace TEXT NOT NULL DEFAULT 'outro' CHECK (marketplace IN ('shopee','tiktok','mercado_livre','outro')),\n  price_cents INTEGER NOT NULL DEFAULT 0 CHECK (price_cents >= 0),\n  commission_base_cents INTEGER CHECK (commission_base_cents IS NULL OR commission_base_cents >= 0),\n  active BOOLEAN NOT NULL DEFAULT true,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT now()\n);\nCREATE INDEX IF NOT EXISTS idx_ad_catalog_tenant ON ad_catalog(tenant_id);\n\nCREATE TABLE IF NOT EXISTS affiliate_sales (\n  id SERIAL PRIMARY KEY,\n  tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,\n  affiliate_id INTEGER NOT NULL REFERENCES affiliates(id) ON DELETE CASCADE,\n  ad_id INTEGER REFERENCES ad_catalog(id) ON DELETE SET NULL,\n  marketplace TEXT NOT NULL DEFAULT 'outro' CHECK (marketplace IN ('shopee','tiktok','mercado_livre','outro')),\n  external_order_id TEXT,\n  product_title TEXT NOT NULL,\n  sale_amount_cents INTEGER NOT NULL CHECK (sale_amount_cents >= 0),\n  commission_pct NUMERIC(6,2) NOT NULL CHECK (commission_pct >= 0 AND commission_pct <= 100),\n  commission_cents INTEGER NOT NULL DEFAULT 0 CHECK (commission_cents >= 0),\n  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','confirmed','paid','cancelled')),\n  sold_at TIMESTAMPTZ NOT NULL DEFAULT now(),\n  created_at TIMESTAMPTZ NOT NULL DEFAULT now()\n);\nCREATE UNIQUE INDEX IF NOT EXISTS idx_affiliate_sales_external ON affiliate_sales(tenant_id, external_order_id) WHERE external_order_id IS NOT NULL AND external_order_id <> '';\nCREATE INDEX IF NOT EXISTS idx_affiliate_sales_tenant ON affiliate_sales(tenant_id, sold_at DESC);\nCREATE INDEX IF NOT EXISTS idx_affiliate_sales_affiliate ON affiliate_sales(affiliate_id, status);\n\n-- Pagamento manual ao afiliado (Zoop/manual): s\u00f3 registro, sem transfer\u00eancia.\nCREATE TABLE IF NOT EXISTS affiliate_payouts (\n  id SERIAL PRIMARY KEY,\n  tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,\n  affiliate_id INTEGER NOT NULL REFERENCES affiliates(id) ON DELETE CASCADE,\n  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),\n  method TEXT NOT NULL DEFAULT 'manual' CHECK (method IN ('zoop','manual','pix','outro')),\n  note TEXT,\n  paid_at TIMESTAMPTZ NOT NULL DEFAULT now(),\n  created_at TIMESTAMPTZ NOT NULL DEFAULT now()\n);\nCREATE INDEX IF NOT EXISTS idx_affiliate_payouts_affiliate ON affiliate_payouts(affiliate_id);");
+  affiliateSchemaReady = true;
+  return true;
+}
+const AFFILIATE_MARKETPLACES = ['shopee', 'tiktok', 'mercado_livre', 'outro'];
+function validCommissionPct(v) {
+  const n = typeof v === 'string' ? Number(v.replace(',', '.')) : Number(v);
+  return Number.isFinite(n) && n >= 0 && n <= 100 ? Math.round(n * 100) / 100 : null;
+}
+// Acumulado por afiliado: venda cancelada sai de tudo; a receber é a comissão
+// acumulada (não cancelada) menos o já pago registrado em affiliate_payouts.
+const AFFILIATE_TOTALS_SQL = `
+  (SELECT count(*)::int FROM affiliate_sales s WHERE s.affiliate_id=a.id AND s.status<>'cancelled') AS sales_count,
+  (SELECT COALESCE(sum(s.sale_amount_cents),0)::bigint FROM affiliate_sales s WHERE s.affiliate_id=a.id AND s.status<>'cancelled') AS total_sold_cents,
+  (SELECT COALESCE(sum(s.commission_cents),0)::bigint FROM affiliate_sales s WHERE s.affiliate_id=a.id AND s.status<>'cancelled') AS commission_accumulated_cents,
+  (SELECT COALESCE(sum(s.commission_cents),0)::bigint FROM affiliate_sales s WHERE s.affiliate_id=a.id AND s.status='pending') AS commission_pending_cents,
+  (SELECT COALESCE(sum(p.amount_cents),0)::bigint FROM affiliate_payouts p WHERE p.affiliate_id=a.id) AS paid_total_cents`;
+function affiliateRow(row) {
+  const accumulated = Number(row.commission_accumulated_cents || 0);
+  const paid = Number(row.paid_total_cents || 0);
+  return Object.assign({}, row, {
+    commission_pct: Number(row.commission_pct),
+    sales_count: Number(row.sales_count || 0),
+    total_sold_cents: Number(row.total_sold_cents || 0),
+    commission_accumulated_cents: accumulated,
+    commission_pending_cents: Number(row.commission_pending_cents || 0),
+    paid_total_cents: paid,
+    receivable_cents: Math.max(accumulated - paid, 0),
+  });
+}
 async function uniqueSlug(client, name) {
   const base = slugify(name);
   let slug = base; let n = 0;
@@ -703,6 +741,306 @@ async function handle(req, res) {
       const r = await query('UPDATE leads SET status=$1 WHERE id=$2 RETURNING id, name, email, whatsapp, source, status, created_at', [body.status, leadStatusMatch[1]]);
       if (!r.rows.length) return send(res, 404, { error: 'Lead não encontrado' });
       return send(res, 200, r.rows[0]);
+    } catch (e) { return serverError(res, e); }
+  }
+
+  // --- Solução de afiliados (lojista; tenant isolado, CSRF na guarda acima) ---
+  // Sem limite de plano nesta base: afiliado não é revendedor (resellers tem
+  // limite próprio) e nenhum plano promete teto de afiliados ainda.
+  const affiliateRoute = p === '/api/affiliate-program' || p.startsWith('/api/affiliates') ||
+    p === '/api/ads' || p.startsWith('/api/ads/') ||
+    p === '/api/affiliate-sales' || p.startsWith('/api/affiliate-sales/') ||
+    p === '/api/affiliate-payouts';
+  if (affiliateRoute) {
+    if (!requireDb(res)) return;
+    const tid = req.session.tenantId;
+    try {
+      await ensureAffiliateSchema();
+
+      if (p === '/api/affiliate-program' && method === 'GET') {
+        const r = await query('SELECT affiliate_enabled, affiliate_entry_fee_enabled, affiliate_entry_fee_cents FROM tenants WHERE id=$1', [tid]);
+        if (!r.rows.length) return send(res, 404, { error: 'Conta não encontrada' });
+        return send(res, 200, r.rows[0]);
+      }
+      if (p === '/api/affiliate-program' && (method === 'PUT' || method === 'PATCH')) {
+        const body = await readJson(req, 256 * 1024);
+        const sets = []; const vals = [];
+        if (body.affiliate_enabled !== undefined) { sets.push('affiliate_enabled=$' + (vals.length + 1)); vals.push(body.affiliate_enabled === true); }
+        if (body.affiliate_entry_fee_enabled !== undefined) { sets.push('affiliate_entry_fee_enabled=$' + (vals.length + 1)); vals.push(body.affiliate_entry_fee_enabled === true); }
+        if (body.affiliate_entry_fee_cents !== undefined) {
+          if (!Number.isInteger(body.affiliate_entry_fee_cents) || body.affiliate_entry_fee_cents < 0) return send(res, 400, { error: 'Taxa de entrada inválida (centavos, >= 0)' });
+          sets.push('affiliate_entry_fee_cents=$' + (vals.length + 1)); vals.push(body.affiliate_entry_fee_cents);
+        }
+        if (!sets.length) return send(res, 400, { error: 'Nenhum campo válido' });
+        const r = await query(`UPDATE tenants SET ${sets.join(',')} WHERE id=$${vals.length + 1} RETURNING affiliate_enabled, affiliate_entry_fee_enabled, affiliate_entry_fee_cents`, [...vals, tid]);
+        return send(res, 200, r.rows[0]);
+      }
+
+      // Afiliados: CRUD + acumulado na listagem e mix no summary
+      const affSummary = p.match(/^\/api\/affiliates\/(\d+)\/summary$/);
+      if (affSummary && method === 'GET') {
+        const r = await query(`SELECT a.*, ${AFFILIATE_TOTALS_SQL} FROM affiliates a WHERE a.id=$1 AND a.tenant_id=$2`, [affSummary[1], tid]);
+        if (!r.rows.length) return send(res, 404, { error: 'Afiliado não encontrado' });
+        const mix = await query(
+          `SELECT COALESCE(s.product_title,'') AS product_title, s.marketplace, count(*)::int AS sales_count,
+                  COALESCE(sum(s.sale_amount_cents),0)::bigint AS total_sold_cents,
+                  COALESCE(sum(s.commission_cents),0)::bigint AS commission_cents
+             FROM affiliate_sales s
+            WHERE s.affiliate_id=$1 AND s.tenant_id=$2 AND s.status<>'cancelled'
+            GROUP BY s.product_title, s.marketplace
+            ORDER BY sales_count DESC, total_sold_cents DESC`,
+          [affSummary[1], tid]);
+        return send(res, 200, {
+          affiliate: affiliateRow(r.rows[0]),
+          product_mix: mix.rows.map((m) => Object.assign({}, m, {
+            sales_count: Number(m.sales_count), total_sold_cents: Number(m.total_sold_cents), commission_cents: Number(m.commission_cents),
+          })),
+        });
+      }
+      const affMatch = p.match(/^\/api\/affiliates(?:\/(\d+))?$/);
+      if (affMatch) {
+        const id = affMatch[1];
+        if (method === 'GET' && !id) {
+          const r = await query(`SELECT a.*, ${AFFILIATE_TOTALS_SQL} FROM affiliates a WHERE a.tenant_id=$1 ORDER BY a.group_number NULLS LAST, a.created_at`, [tid]);
+          return send(res, 200, r.rows.map(affiliateRow));
+        }
+        if (method === 'GET' && id) {
+          const r = await query(`SELECT a.*, ${AFFILIATE_TOTALS_SQL} FROM affiliates a WHERE a.id=$1 AND a.tenant_id=$2`, [id, tid]);
+          if (!r.rows.length) return send(res, 404, { error: 'Afiliado não encontrado' });
+          return send(res, 200, affiliateRow(r.rows[0]));
+        }
+        if (method === 'POST' || ((method === 'PUT' || method === 'PATCH') && id)) {
+          const body = await readJson(req, 256 * 1024);
+          const data = {};
+          if (body.name !== undefined) {
+            const n = String(body.name).trim();
+            if (n.length < 1 || n.length > 120) return send(res, 400, { error: 'Nome do afiliado obrigatório (1 a 120 caracteres)' });
+            data.name = n;
+          }
+          if (body.email !== undefined) {
+            const e = body.email === null || body.email === '' ? null : String(body.email).trim().toLowerCase();
+            if (e !== null && !validEmail(e)) return send(res, 400, { error: 'E-mail inválido' });
+            data.email = e;
+          }
+          if (body.whatsapp !== undefined) {
+            if (body.whatsapp === null || body.whatsapp === '') data.whatsapp = null;
+            else {
+              const w = digits(body.whatsapp);
+              if (w.length < 10 || w.length > 11) return send(res, 400, { error: 'WhatsApp inválido (10 ou 11 dígitos com DDD)' });
+              data.whatsapp = w;
+            }
+          }
+          if (body.commission_pct !== undefined) {
+            const pct = validCommissionPct(body.commission_pct);
+            if (pct === null) return send(res, 400, { error: 'Comissão inválida (0 a 100%)' });
+            data.commission_pct = pct;
+          }
+          if (body.status !== undefined) {
+            if (!['active', 'paused'].includes(body.status)) return send(res, 400, { error: 'Status inválido (active ou paused)' });
+            data.status = body.status;
+          }
+          if (body.group_number !== undefined) {
+            if (body.group_number === null || body.group_number === '') data.group_number = null;
+            else if (!Number.isInteger(body.group_number) || body.group_number <= 0) return send(res, 400, { error: 'Número do grupo inválido (inteiro > 0)' });
+            else data.group_number = body.group_number;
+          }
+          if (body.group_label !== undefined) data.group_label = body.group_label === null ? null : String(body.group_label).trim().slice(0, 80) || null;
+          if (body.user_id !== undefined) {
+            if (body.user_id === null) data.user_id = null;
+            else if (!isInt(body.user_id) || !(await refBelongs('users', body.user_id, tid))) return send(res, 400, { error: 'Usuário não encontrado ou de outra conta' });
+            else data.user_id = Number(body.user_id);
+          }
+          try {
+            if (method === 'POST') {
+              if (!data.name) return send(res, 400, { error: 'Nome do afiliado obrigatório' });
+              if (data.commission_pct === undefined) data.commission_pct = 0;
+              if (data.group_number === undefined) {
+                const next = await query('SELECT COALESCE(max(group_number),0)+1 AS n FROM affiliates WHERE tenant_id=$1', [tid]);
+                data.group_number = Number(next.rows[0].n);
+              }
+              const keys = Object.keys(data);
+              const r = await query(`INSERT INTO affiliates (${keys.join(',')},tenant_id) VALUES (${keys.map((_, i) => '$' + (i + 1)).join(',')},$${keys.length + 1}) RETURNING *`, [...keys.map((k) => data[k]), tid]);
+              return send(res, 201, affiliateRow(Object.assign({}, r.rows[0], { sales_count: 0, total_sold_cents: 0, commission_accumulated_cents: 0, commission_pending_cents: 0, paid_total_cents: 0 })));
+            }
+            if (!Object.keys(data).length) return send(res, 400, { error: 'Nenhum campo válido' });
+            const keys = Object.keys(data);
+            const r = await query(`UPDATE affiliates SET ${keys.map((k, i) => k + '=$' + (i + 1)).join(',')} WHERE id=$${keys.length + 1} AND tenant_id=$${keys.length + 2} RETURNING id`, [...keys.map((k) => data[k]), id, tid]);
+            if (!r.rows.length) return send(res, 404, { error: 'Afiliado não encontrado' });
+            const full = await query(`SELECT a.*, ${AFFILIATE_TOTALS_SQL} FROM affiliates a WHERE a.id=$1 AND a.tenant_id=$2`, [id, tid]);
+            return send(res, 200, affiliateRow(full.rows[0]));
+          } catch (e) {
+            if (e && e.code === '23505') return send(res, 409, { error: 'Já existe afiliado com esse número de grupo ou e-mail nesta conta' });
+            throw e;
+          }
+        }
+        if (method === 'DELETE' && id) {
+          const r = await query('DELETE FROM affiliates WHERE id=$1 AND tenant_id=$2 RETURNING id', [id, tid]);
+          if (!r.rows.length) return send(res, 404, { error: 'Afiliado não encontrado' });
+          return send(res, 200, { deleted: true });
+        }
+      }
+
+      // Banco de anúncios
+      const adMatch = p.match(/^\/api\/ads(?:\/(\d+))?$/);
+      if (adMatch) {
+        const id = adMatch[1];
+        if (method === 'GET' && !id) {
+          const onlyActive = url.searchParams.get('active') === 'true';
+          const r = await query(`SELECT * FROM ad_catalog WHERE tenant_id=$1 ${onlyActive ? 'AND active=true' : ''} ORDER BY created_at DESC LIMIT 200`, [tid]);
+          return send(res, 200, r.rows);
+        }
+        if (method === 'GET' && id) {
+          const r = await query('SELECT * FROM ad_catalog WHERE id=$1 AND tenant_id=$2', [id, tid]);
+          if (!r.rows.length) return send(res, 404, { error: 'Anúncio não encontrado' });
+          return send(res, 200, r.rows[0]);
+        }
+        if (method === 'POST' || ((method === 'PUT' || method === 'PATCH') && id)) {
+          const body = await readJson(req, 256 * 1024);
+          const data = {};
+          if (body.title !== undefined) {
+            const t = String(body.title).trim();
+            if (t.length < 1 || t.length > 200) return send(res, 400, { error: 'Título do anúncio obrigatório (1 a 200 caracteres)' });
+            data.title = t;
+          }
+          if (body.description !== undefined) data.description = body.description === null ? null : String(body.description).slice(0, 2000);
+          for (const f of ['image_url', 'product_url']) {
+            if (body[f] !== undefined) {
+              if (body[f] === null || body[f] === '') data[f] = null;
+              else if (!isHttpUrl(body[f])) return send(res, 400, { error: 'URL inválida em ' + f + ' — use http:// ou https://' });
+              else data[f] = String(body[f]).trim();
+            }
+          }
+          if (body.marketplace !== undefined) {
+            if (!AFFILIATE_MARKETPLACES.includes(body.marketplace)) return send(res, 400, { error: 'Marketplace inválido (shopee, tiktok, mercado_livre ou outro)' });
+            data.marketplace = body.marketplace;
+          }
+          if (body.price_cents !== undefined) {
+            if (!Number.isInteger(body.price_cents) || body.price_cents < 0) return send(res, 400, { error: 'Preço inválido (centavos, >= 0)' });
+            data.price_cents = body.price_cents;
+          }
+          if (body.commission_base_cents !== undefined) {
+            if (body.commission_base_cents === null) data.commission_base_cents = null;
+            else if (!Number.isInteger(body.commission_base_cents) || body.commission_base_cents < 0) return send(res, 400, { error: 'Base de comissão inválida (centavos, >= 0)' });
+            else data.commission_base_cents = body.commission_base_cents;
+          }
+          if (body.active !== undefined) data.active = body.active === true;
+          if (method === 'POST') {
+            if (!data.title) return send(res, 400, { error: 'Título do anúncio obrigatório' });
+            const keys = Object.keys(data);
+            const r = await query(`INSERT INTO ad_catalog (${keys.join(',')},tenant_id) VALUES (${keys.map((_, i) => '$' + (i + 1)).join(',')},$${keys.length + 1}) RETURNING *`, [...keys.map((k) => data[k]), tid]);
+            return send(res, 201, r.rows[0]);
+          }
+          if (!Object.keys(data).length) return send(res, 400, { error: 'Nenhum campo válido' });
+          const keys = Object.keys(data);
+          const r = await query(`UPDATE ad_catalog SET ${keys.map((k, i) => k + '=$' + (i + 1)).join(',')} WHERE id=$${keys.length + 1} AND tenant_id=$${keys.length + 2} RETURNING *`, [...keys.map((k) => data[k]), id, tid]);
+          if (!r.rows.length) return send(res, 404, { error: 'Anúncio não encontrado' });
+          return send(res, 200, r.rows[0]);
+        }
+        if (method === 'DELETE' && id) {
+          const r = await query('DELETE FROM ad_catalog WHERE id=$1 AND tenant_id=$2 RETURNING id', [id, tid]);
+          if (!r.rows.length) return send(res, 404, { error: 'Anúncio não encontrado' });
+          return send(res, 200, { deleted: true });
+        }
+      }
+
+      // Vendas do afiliado (manual hoje; importação depois pelo external_order_id)
+      const saleMatch = p.match(/^\/api\/affiliate-sales(?:\/(\d+))?$/);
+      if (saleMatch) {
+        const id = saleMatch[1];
+        if (method === 'GET' && !id) {
+          const where = ['s.tenant_id=$1']; const vals = [tid];
+          if (url.searchParams.get('affiliate_id')) { vals.push(url.searchParams.get('affiliate_id')); where.push('s.affiliate_id=$' + vals.length); }
+          if (url.searchParams.get('status')) { vals.push(url.searchParams.get('status')); where.push('s.status=$' + vals.length); }
+          if (url.searchParams.get('marketplace')) { vals.push(url.searchParams.get('marketplace')); where.push('s.marketplace=$' + vals.length); }
+          const r = await query(
+            `SELECT s.*, a.name AS affiliate_name, a.group_number FROM affiliate_sales s
+               JOIN affiliates a ON a.id=s.affiliate_id
+              WHERE ${where.join(' AND ')} ORDER BY s.sold_at DESC, s.id DESC LIMIT 200`, vals);
+          return send(res, 200, r.rows.map((row) => Object.assign({}, row, { commission_pct: Number(row.commission_pct) })));
+        }
+        if (method === 'POST' && !id) {
+          const body = await readJson(req, 256 * 1024);
+          let affiliate = null;
+          if (body.affiliate_id !== undefined && body.affiliate_id !== null) {
+            if (!isInt(body.affiliate_id)) return send(res, 400, { error: 'affiliate_id inválido' });
+            const r = await query('SELECT * FROM affiliates WHERE id=$1 AND tenant_id=$2', [body.affiliate_id, tid]);
+            affiliate = r.rows[0] || null;
+          } else if (body.group_number !== undefined && body.group_number !== null) {
+            if (!Number.isInteger(body.group_number) || body.group_number <= 0) return send(res, 400, { error: 'group_number inválido (inteiro > 0)' });
+            const r = await query('SELECT * FROM affiliates WHERE tenant_id=$1 AND group_number=$2', [tid, body.group_number]);
+            affiliate = r.rows[0] || null;
+          } else {
+            return send(res, 400, { error: 'Informe affiliate_id ou group_number' });
+          }
+          if (!affiliate) return send(res, 404, { error: 'Afiliado não encontrado nesta conta' });
+          let ad = null;
+          if (body.ad_id !== undefined && body.ad_id !== null) {
+            if (!isInt(body.ad_id)) return send(res, 400, { error: 'ad_id inválido' });
+            const r = await query('SELECT * FROM ad_catalog WHERE id=$1 AND tenant_id=$2', [body.ad_id, tid]);
+            ad = r.rows[0] || null;
+            if (!ad) return send(res, 404, { error: 'Anúncio não encontrado nesta conta' });
+          }
+          const amount = Number.isInteger(body.sale_amount_cents) ? body.sale_amount_cents : (ad ? ad.price_cents : null);
+          if (amount === null || amount < 0) return send(res, 400, { error: 'Informe sale_amount_cents (centavos, >= 0) ou um anúncio com preço' });
+          const title = (typeof body.product_title === 'string' && body.product_title.trim()) ? body.product_title.trim().slice(0, 200) : (ad ? ad.title : null);
+          if (!title) return send(res, 400, { error: 'Informe product_title ou ad_id' });
+          const marketplace = body.marketplace !== undefined ? body.marketplace : (ad ? ad.marketplace : 'outro');
+          if (!AFFILIATE_MARKETPLACES.includes(marketplace)) return send(res, 400, { error: 'Marketplace inválido (shopee, tiktok, mercado_livre ou outro)' });
+          const status = body.status !== undefined ? body.status : 'pending';
+          if (!['pending', 'confirmed', 'paid', 'cancelled'].includes(status)) return send(res, 400, { error: 'Status inválido' });
+          const pct = Number(affiliate.commission_pct);
+          const base = Number.isInteger(body.commission_base_cents) ? body.commission_base_cents
+            : (ad && ad.commission_base_cents !== null && body.sale_amount_cents === undefined ? ad.commission_base_cents : amount);
+          const commissionCents = Math.round(base * pct / 100);
+          const externalId = typeof body.external_order_id === 'string' && body.external_order_id.trim() ? body.external_order_id.trim().slice(0, 120) : null;
+          const soldAt = typeof body.sold_at === 'string' && !Number.isNaN(Date.parse(body.sold_at)) ? new Date(body.sold_at) : new Date();
+          try {
+            const r = await query(
+              `INSERT INTO affiliate_sales (tenant_id, affiliate_id, ad_id, marketplace, external_order_id, product_title, sale_amount_cents, commission_pct, commission_cents, status, sold_at)
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
+              [tid, affiliate.id, ad ? ad.id : null, marketplace, externalId, title, amount, pct, commissionCents, status, soldAt]);
+            return send(res, 201, Object.assign({}, r.rows[0], { commission_pct: Number(r.rows[0].commission_pct), affiliate_name: affiliate.name, group_number: affiliate.group_number }));
+          } catch (e) {
+            if (e && e.code === '23505') return send(res, 409, { error: 'Já existe venda com esse external_order_id nesta conta' });
+            throw e;
+          }
+        }
+        if ((method === 'PUT' || method === 'PATCH') && id) {
+          const body = await readJson(req, 256 * 1024);
+          if (!['pending', 'confirmed', 'paid', 'cancelled'].includes(body.status)) return send(res, 400, { error: 'Status inválido (pending, confirmed, paid ou cancelled)' });
+          const r = await query('UPDATE affiliate_sales SET status=$1 WHERE id=$2 AND tenant_id=$3 RETURNING *', [body.status, id, tid]);
+          if (!r.rows.length) return send(res, 404, { error: 'Venda não encontrada' });
+          return send(res, 200, Object.assign({}, r.rows[0], { commission_pct: Number(r.rows[0].commission_pct) }));
+        }
+      }
+
+      // Pagamentos manuais ao afiliado (registro; transferência é fora daqui)
+      if (p === '/api/affiliate-payouts') {
+        if (method === 'GET') {
+          const where = ['p.tenant_id=$1']; const vals = [tid];
+          if (url.searchParams.get('affiliate_id')) { vals.push(url.searchParams.get('affiliate_id')); where.push('p.affiliate_id=$' + vals.length); }
+          const r = await query(
+            `SELECT p.*, a.name AS affiliate_name, a.group_number FROM affiliate_payouts p
+               JOIN affiliates a ON a.id=p.affiliate_id
+              WHERE ${where.join(' AND ')} ORDER BY p.paid_at DESC, p.id DESC LIMIT 200`, vals);
+          return send(res, 200, r.rows);
+        }
+        if (method === 'POST') {
+          const body = await readJson(req, 256 * 1024);
+          if (!isInt(body.affiliate_id)) return send(res, 400, { error: 'affiliate_id inválido' });
+          const aff = await query('SELECT id FROM affiliates WHERE id=$1 AND tenant_id=$2', [body.affiliate_id, tid]);
+          if (!aff.rows.length) return send(res, 404, { error: 'Afiliado não encontrado nesta conta' });
+          if (!Number.isInteger(body.amount_cents) || body.amount_cents <= 0) return send(res, 400, { error: 'Valor do pagamento inválido (centavos, > 0)' });
+          const methodPay = body.method !== undefined ? body.method : 'manual';
+          if (!['zoop', 'manual', 'pix', 'outro'].includes(methodPay)) return send(res, 400, { error: 'Método inválido (zoop, manual, pix ou outro)' });
+          const paidAt = typeof body.paid_at === 'string' && !Number.isNaN(Date.parse(body.paid_at)) ? new Date(body.paid_at) : new Date();
+          const r = await query(
+            'INSERT INTO affiliate_payouts (tenant_id, affiliate_id, amount_cents, method, note, paid_at) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *',
+            [tid, body.affiliate_id, body.amount_cents, methodPay, typeof body.note === 'string' ? body.note.slice(0, 500) : null, paidAt]);
+          return send(res, 201, r.rows[0]);
+        }
+      }
+      return send(res, 404, { error: 'Não encontrado' });
     } catch (e) { return serverError(res, e); }
   }
 

@@ -12,12 +12,21 @@
 body{margin:0;font:16px/1.6 Manrope,system-ui,sans-serif;background:#f2f5fc;color:#121a36}
 header{background:#1E3A8A;color:#fff;padding:18px 24px;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
 header b{font-family:Poppins,Manrope,sans-serif;font-size:20px}
-main{max-width:760px;margin:32px auto;padding:0 16px}
+main{max-width:860px;margin:32px auto;padding:0 16px}
 .card{background:#fff;border-radius:16px;padding:28px;box-shadow:0 8px 32px rgba(30,58,138,.12)}
 h1{font-family:Poppins,Manrope,sans-serif;color:#1E3A8A;margin:0 0 4px;font-size:26px}
 .mut{color:#4a5470}
 .row{display:flex;justify-content:space-between;gap:16px;padding:12px 0;border-top:1px solid #e3e9f7}
 .row span:first-child{color:#4a5470}
+.card{margin-bottom:18px}
+h2{font-family:Poppins,Manrope,sans-serif;color:#1E3A8A;margin:0 0 6px;font-size:21px}
+label{display:block;font-weight:700;margin:12px 0 4px}
+input,select{width:100%;min-height:44px;padding:0 12px;border:1px solid #c9d4ef;border-radius:10px;font:16px Manrope,sans-serif}
+.frow{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
+table{width:100%;border-collapse:collapse;margin-top:14px;font-size:15px}
+th,td{text-align:left;padding:9px 6px;border-top:1px solid #e3e9f7;vertical-align:top}
+th{color:#4a5470;font-size:13px;text-transform:uppercase;letter-spacing:.04em}
+.ok{color:#137333;font-weight:700}.err{color:#b3261e;font-weight:700}
 .btn{min-height:44px;padding:0 18px;border:0;border-radius:10px;background:#FFAD00;color:#121a36;font:800 15px Manrope,sans-serif;cursor:pointer}
 </style>
 </head>
@@ -29,7 +38,55 @@ h1{font-family:Poppins,Manrope,sans-serif;color:#1E3A8A;margin:0 0 4px;font-size
 <div class="row"><span>Plano</span><b id="plan">—</b></div>
 <div class="row"><span>Nome</span><b id="user-name">—</b></div>
 <div class="row"><span>E-mail</span><b id="user-email">—</b></div>
-</div></main>
+</div>
+<div class="card">
+<h2>Afiliados</h2>
+<p class="mut">Cada afiliado tem seu grupo (ex.: grupo 17) e sua comissão. A venda registrada entra no acumulado dele.</p>
+<div id="aff-msg"></div>
+<table><thead><tr><th>Afiliado</th><th>Grupo</th><th>Comissão</th><th>Vendas</th><th>Acumulado</th><th>A receber</th></tr></thead>
+<tbody id="aff-rows"><tr><td colspan="6" class="mut">Carregando...</td></tr></tbody></table>
+<form id="aff-form">
+<div class="frow">
+<div><label for="aff-name">Nome do afiliado</label><input id="aff-name" required autocomplete="off"></div>
+<div><label for="aff-email">E-mail</label><input id="aff-email" type="email" autocomplete="off"></div>
+<div><label for="aff-wa">WhatsApp</label><input id="aff-wa" type="tel" placeholder="(27) 99999-9999"></div>
+<div><label for="aff-pct">Comissão %</label><input id="aff-pct" type="number" min="0" max="100" step="0.01" value="10" required></div>
+<div><label for="aff-group">Nº do grupo (vazio = próximo)</label><input id="aff-group" type="number" min="1" step="1"></div>
+</div>
+<button class="btn" style="margin-top:16px" type="submit">Adicionar afiliado</button>
+</form>
+</div>
+<div class="card">
+<h2>Banco de anúncios</h2>
+<p class="mut">Ofertas que os afiliados divulgam. Cole o link do marketplace.</p>
+<div id="ad-msg"></div>
+<table><thead><tr><th>Anúncio</th><th>Marketplace</th><th>Preço</th></tr></thead>
+<tbody id="ad-rows"><tr><td colspan="3" class="mut">Carregando...</td></tr></tbody></table>
+<form id="ad-form">
+<div class="frow">
+<div><label for="ad-title">Título</label><input id="ad-title" required></div>
+<div><label for="ad-market">Marketplace</label><select id="ad-market"><option value="shopee">Shopee</option><option value="tiktok">TikTok Shop</option><option value="mercado_livre">Mercado Livre</option><option value="outro">Outro</option></select></div>
+<div><label for="ad-price">Preço (R$)</label><input id="ad-price" type="number" min="0" step="0.01" placeholder="49,90"></div>
+<div><label for="ad-url">Link do produto</label><input id="ad-url" type="url" placeholder="https://..."></div>
+</div>
+<button class="btn" style="margin-top:16px" type="submit">Adicionar anúncio</button>
+</form>
+</div>
+<div class="card">
+<h2>Registrar venda de afiliado</h2>
+<p class="mut">Informe o número do grupo que vendeu. A comissão é calculada pelo percentual do afiliado.</p>
+<div id="sale-msg"></div>
+<form id="sale-form">
+<div class="frow">
+<div><label for="sale-group">Nº do grupo</label><input id="sale-group" type="number" min="1" step="1" required></div>
+<div><label for="sale-title">Produto vendido</label><input id="sale-title" required></div>
+<div><label for="sale-amount">Valor da venda (R$)</label><input id="sale-amount" type="number" min="0" step="0.01" required></div>
+<div><label for="sale-market">Marketplace</label><select id="sale-market"><option value="shopee">Shopee</option><option value="tiktok">TikTok Shop</option><option value="mercado_livre">Mercado Livre</option><option value="outro">Outro</option></select></div>
+</div>
+<button class="btn" style="margin-top:16px" type="submit">Registrar venda</button>
+</form>
+</div>
+</main>
 <script>
 const $=id=>document.getElementById(id);
 let csrf='';
@@ -45,8 +102,54 @@ const PLAN_NAMES={free:'Free',ini:'Iniciante',pro:'Pro',cre:'Creators',emp:'Empr
     $('plan').textContent=PLAN_NAMES[d.tenant&&d.tenant.plan]||(d.tenant&&d.tenant.plan)||'Free';
     $('user-name').textContent=(d.user&&d.user.name)||'—';
     $('user-email').textContent=(d.user&&d.user.email)||'—';
+    loadAffiliates();loadAds();
   }catch(e){location.href='/login.html';}
 })();
+
+const brl=c=>'R$ '+(Number(c||0)/100).toLocaleString('pt-BR',{minimumFractionDigits:2});
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function api(path,opts){
+  const r=await fetch(path,Object.assign({headers:{'Content-Type':'application/json','X-CSRF-Token':csrf}},opts||{}));
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(d.error||('HTTP '+r.status));
+  return d;
+}
+function msg(id,text,ok){const el=$(id);el.className=ok?'ok':'err';el.textContent=text;}
+async function loadAffiliates(){
+  try{
+    const rows=await api('/api/affiliates');
+    $('aff-rows').innerHTML=rows.length?rows.map(a=>'<tr><td><b>'+esc(a.name)+'</b>'+(a.email?'<br><span class="mut">'+esc(a.email)+'</span>':'')+'</td><td>'+(a.group_number??'—')+'</td><td>'+Number(a.commission_pct).toLocaleString('pt-BR')+'%</td><td>'+a.sales_count+'<br><span class="mut">'+brl(a.total_sold_cents)+'</span></td><td>'+brl(a.commission_accumulated_cents)+'</td><td><b>'+brl(a.receivable_cents)+'</b>'+(a.paid_total_cents?'<br><span class="mut">pago '+brl(a.paid_total_cents)+'</span>':'')+'</td></tr>').join(''):'<tr><td colspan="6" class="mut">Nenhum afiliado ainda. Adicione o primeiro abaixo.</td></tr>';
+  }catch(e){$('aff-rows').innerHTML='<tr><td colspan="6" class="err">'+esc(e.message)+'</td></tr>';}
+}
+async function loadAds(){
+  try{
+    const rows=await api('/api/ads');
+    $('ad-rows').innerHTML=rows.length?rows.map(a=>'<tr><td><b>'+esc(a.title)+'</b>'+(a.product_url?'<br><a href="'+esc(a.product_url)+'" target="_blank" rel="noopener">abrir link</a>':'')+'</td><td>'+esc(a.marketplace)+'</td><td>'+brl(a.price_cents)+'</td></tr>').join(''):'<tr><td colspan="3" class="mut">Nenhum anúncio ainda.</td></tr>';
+  }catch(e){$('ad-rows').innerHTML='<tr><td colspan="3" class="err">'+esc(e.message)+'</td></tr>';}
+}
+$('aff-form').addEventListener('submit',async(ev)=>{
+  ev.preventDefault();
+  try{
+    const body={name:$('aff-name').value.trim(),email:$('aff-email').value.trim()||null,whatsapp:$('aff-wa').value.trim()||null,commission_pct:Number($('aff-pct').value)};
+    if($('aff-group').value) body.group_number=Number($('aff-group').value);
+    const a=await api('/api/affiliates',{method:'POST',body:JSON.stringify(body)});
+    msg('aff-msg','Afiliado criado no grupo '+a.group_number+'.',true);ev.target.reset();$('aff-pct').value=10;loadAffiliates();
+  }catch(e){msg('aff-msg',e.message,false);}
+});
+$('ad-form').addEventListener('submit',async(ev)=>{
+  ev.preventDefault();
+  try{
+    await api('/api/ads',{method:'POST',body:JSON.stringify({title:$('ad-title').value.trim(),marketplace:$('ad-market').value,price_cents:Math.round(Number($('ad-price').value||0)*100),product_url:$('ad-url').value.trim()||null})});
+    msg('ad-msg','Anúncio adicionado ao banco.',true);ev.target.reset();loadAds();
+  }catch(e){msg('ad-msg',e.message,false);}
+});
+$('sale-form').addEventListener('submit',async(ev)=>{
+  ev.preventDefault();
+  try{
+    const s=await api('/api/affiliate-sales',{method:'POST',body:JSON.stringify({group_number:Number($('sale-group').value),product_title:$('sale-title').value.trim(),sale_amount_cents:Math.round(Number($('sale-amount').value)*100),marketplace:$('sale-market').value,status:'confirmed'})});
+    msg('sale-msg','Venda registrada para '+s.affiliate_name+': comissão de '+brl(s.commission_cents)+'.',true);ev.target.reset();loadAffiliates();
+  }catch(e){msg('sale-msg',e.message,false);}
+});
 $('logout').addEventListener('click',async()=>{
   try{await fetch('/api/auth/logout',{method:'POST',headers:csrf?{'X-CSRF-Token':csrf}:{}});}catch(e){}
   location.href='/login.html';
