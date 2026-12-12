@@ -30,8 +30,12 @@ services:
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
       WHATSAPP_PROVIDER_URL: ${WHATSAPP_PROVIDER_URL:-}
       WHATSAPP_PROVIDER_TOKEN: ${WHATSAPP_PROVIDER_TOKEN:-}
-    networks: [multidivulgadora]
+    networks: [multidivulgadora, edge]
 volumes:
   pgdata:
 networks:
   multidivulgadora:
+  # Rede compartilhada com o nginx de borda (3D System). Criar uma vez na VPS:
+  # docker network create edge
+  edge:
+    external: true
