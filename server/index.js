@@ -229,7 +229,7 @@ async function getSession(req) {
   return {
     userId: row.user_id, tenantId: row.tenant_id, role: row.role,
     user: { name: row.name, email: row.email, picture: row.picture },
-    tenant: { id: row.tenant_id, name: row.tenant_name, plan: row.tenant_plan || 'free', billing_period: row.billing_period || 'monthly' },
+    tenant: { id: row.tenant_id, name: row.tenant_name, plan: isAdminEmail(row.email) ? 'emp' : (row.tenant_plan || 'free'), billing_period: row.billing_period || 'monthly' },
     is_admin: isAdminEmail(row.email),
     needs_profile_completion: !(row.phone && String(row.phone).trim()),
     csrf: csrfTokenFor(token),
@@ -639,7 +639,7 @@ async function handle(req, res) {
       const r = await query('SELECT u.id, u.name, u.email, u.picture, u.phone, t.id AS tenant_id, t.name AS tenant_name, t.plan AS tenant_plan FROM users u JOIN tenants t ON t.id=u.tenant_id WHERE u.id=$1', [req.session.userId]);
       if (!r.rows.length) return send(res, 404, { error: 'Usuário não encontrado' });
       const row = r.rows[0];
-      return send(res, 200, { id: row.id, name: row.name, email: row.email, picture: row.picture, phone: row.phone || '', is_admin: isAdminEmail(row.email), needs_profile_completion: !(row.phone && String(row.phone).trim()), tenant: { id: row.tenant_id, name: row.tenant_name, plan: row.tenant_plan || 'free' } });
+      return send(res, 200, { id: row.id, name: row.name, email: row.email, picture: row.picture, phone: row.phone || '', is_admin: isAdminEmail(row.email), needs_profile_completion: !(row.phone && String(row.phone).trim()), tenant: { id: row.tenant_id, name: row.tenant_name, plan: isAdminEmail(row.email) ? 'emp' : (row.tenant_plan || 'free') } });
     } catch (e) { return serverError(res, e); }
   }
   if (p === '/api/profile' && (method === 'PUT' || method === 'PATCH')) {
