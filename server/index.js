@@ -977,6 +977,13 @@ async function handle(req, res) {
     }
   }
 
+  // Favicon embutido (o push via API não aceita binário; serve o PNG 32px)
+  if (method === 'GET' && p === '/favicon.ico') {
+    const buf = Buffer.from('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', 'base64');
+    res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=604800' });
+    return res.end(buf);
+  }
+
   // --- Arquivos estáticos (front) ---
   if (method === 'GET') {
     let rawPath;
@@ -986,7 +993,7 @@ async function handle(req, res) {
     if (fs.existsSync(filePath) && fs.statSync(filePath).isDirectory()) filePath = path.join(filePath, 'index.html');
     if (!fs.existsSync(filePath)) return send(res, 404, 'Não encontrado', 'text');
     const ext = path.extname(filePath).toLowerCase();
-    const mime = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml' }[ext] || 'application/octet-stream';
+    const mime = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' }[ext] || 'application/octet-stream';
     res.writeHead(200, { 'Content-Type': mime });
     return fs.createReadStream(filePath).pipe(res);
   }
