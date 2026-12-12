@@ -27,8 +27,9 @@ if (!SESSION_SECRET) {
   console.warn('[auth] SESSION_SECRET não configurado — gerado um aleatório em memória; sessões não sobrevivem a restart. Gere um fixo com: openssl rand -hex 32');
 }
 const SESSION_DAYS = 30;
-const ADMIN_EMAIL = 'usemultihub@gmail.com';
-function isAdminEmail(email) { return String(email || '').toLowerCase() === ADMIN_EMAIL; }
+// Contas master/admin da plataforma (sem limite de plano, área do administrador).
+const ADMIN_EMAILS = new Set(['usemultihub@gmail.com', 'multitecnologia@gmail.com']);
+function isAdminEmail(email) { return ADMIN_EMAILS.has(String(email || '').toLowerCase()); }
 
 // Provedor de envio de WhatsApp (Evolution API ou similar). Opcional:
 // sem ele a fila fica em "queued" e NADA é marcado como enviado.
