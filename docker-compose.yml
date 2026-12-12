@@ -12,44 +12,26 @@ services:
     networks: [multidivulgadora]
   app:
     build: .
+    container_name: multidivulgadora-app
     restart: unless-stopped
     depends_on: [db]
+    # Sem nginx próprio: as portas 80/443 da VPS já são do nginx do 3D System.
+    # O app fica só no localhost da VPS (3001); quem expõe o domínio é o
+    # nginx existente, com o vhost de nginx.conf deste repo.
+    ports:
+      - "127.0.0.1:3001:3000"
     environment:
       PORT: 3000
       DATABASE_URL: postgres://${POSTGRES_USER:-multidivulgadora}:${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env}@db:5432/${POSTGRES_DB:-multidivulgadora}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
-      GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-https://multidivulgadora.app/auth/google/callback}
+      GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-https://multidivulgadora.com.br/auth/google/callback}
       SESSION_SECRET: ${SESSION_SECRET:-}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
       WHATSAPP_PROVIDER_URL: ${WHATSAPP_PROVIDER_URL:-}
       WHATSAPP_PROVIDER_TOKEN: ${WHATSAPP_PROVIDER_TOKEN:-}
     networks: [multidivulgadora]
-  nginx:
-    image: nginx:alpine
-    restart: unless-stopped
-    depends_on: [app]
-    ports:
-      - "80:80"
-      - "443:443"
-    volumes:
-      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
-      - certbot-conf:/etc/letsencrypt
-      - certbot-www:/var/www/certbot
-    networks: [multidivulgadora]
-  certbot:
-    image: certbot/certbot
-    volumes:
-      - certbot-conf:/etc/letsencrypt
-      - certbot-www:/var/www/certbot
-    # Emitir o certificado (rode uma vez, com DOMAIN apontado para a VPS):
-    # docker-compose run --rm certbot certonly --webroot -w /var/www/certbot \
-    #   -d ${DOMAIN} --email ${CERTBOT_EMAIL} --agree-tos --non-interactive
-    command: sleep infinity
-    networks: [multidivulgadora]
 volumes:
   pgdata:
-  certbot-conf:
-  certbot-www:
 networks:
   multidivulgadora:

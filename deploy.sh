@@ -8,5 +8,5 @@ docker-compose pull || true
 docker-compose up -d --build
 sleep 5
 docker-compose ps
-curl -fsS http://localhost/api/health || curl -fsS http://localhost:3000/api/health || true
+curl -fsS http://127.0.0.1:3001/api/health || true
 echo "Deploy concluído."

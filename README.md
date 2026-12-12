@@ -65,13 +65,13 @@ Sem `DATABASE_URL`, o servidor sobe mesmo assim: `GET /api/health` e `GET /api/p
 
 1. No Google Cloud Console, crie um ID do cliente OAuth (Aplicativo da Web) e adicione a URI de redirecionamento autorizada exatamente:
    ```
-   https://multidivulgadora.app/auth/google/callback
+   https://multidivulgadora.com.br/auth/google/callback
    ```
 2. No `.env` da VPS:
    ```bash
    GOOGLE_CLIENT_ID=xxxx.apps.googleusercontent.com
    GOOGLE_CLIENT_SECRET=xxxx
-   GOOGLE_REDIRECT_URI=https://multidivulgadora.app/auth/google/callback
+   GOOGLE_REDIRECT_URI=https://multidivulgadora.com.br/auth/google/callback
    SESSION_SECRET=$(openssl rand -hex 32)
    ENCRYPTION_KEY=$(openssl rand -hex 32)
    ```
@@ -114,12 +114,12 @@ Variáveis entre `{{chaves}}` (`{{produto}}`, `{{preco}}`, `{{link}}`, `{{subid}
 
 ## Deploy na VPS Linux (HostGator)
 
-1. Aponte o DNS de `multidivulgadora.app` para o IP da VPS.
+1. Aponte o DNS de `multidivulgadora.com.br` para o IP da VPS.
 2. Na VPS, instale Docker e Docker Compose, clone o repo em `/opt/multidivulgadora` e crie o `.env`.
 3. Rode `./deploy.sh`.
 4. Emita o certificado SSL:
    ```bash
-   docker-compose run --rm certbot certonly --webroot -w /var/www/certbot -d multidivulgadora.app --email suporte@multihub.com.br --agree-tos --non-interactive
+   docker-compose run --rm certbot certonly --webroot -w /var/www/certbot -d multidivulgadora.com.br --email suporte@multihub.com.br --agree-tos --non-interactive
    ```
 5. Renovação automática: cron semanal (domingo, 3h):
    ```bash
