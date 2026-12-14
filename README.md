@@ -179,8 +179,37 @@ MIT
 ### Pagamentos: Stripe + OpenPix/Woovi (sem SDK, HTTPS nativo)
 
 - `POST /api/checkout/stripe` cria sessão de Checkout de assinatura (moeda da
-  região) e devolve a URL; `POST /api/checkout/openpix` cria cobrança Pix e
-  devolve QR/copia-e-cola. Ambos exigem sessão + CSRF e dono da conta.
+  região) e devolve a URL; `POST /api/checkout/openpix` cria cobrança Pix
+  **avulsa** e devolve QR/copia-e-cola; `POST /api/checkout/openpix-recurring`
+  cria assinatura **Pix recorrente (Pix Automático)** na Woovi
+  (`POST /api/v1/subscriptions`, `type: PIX_RECURRING`, jornada 3
+  `PAYMENT_ON_APPROVAL`: paga a primeira parcela e autoriza a recorrência no
+  mesmo QR/link; `retryPolicy: THREE_RETRIES_7_DAYS`; mensal = `MONTHLY`,
+  anual = `ANNUALLY` com o total anual). Todos exigem sessão + CSRF e dono.
+- **Pix em todas as regiões**: inclusive en/USD (Multi Promoter), as opções
+  Pix avulso e Pix recorrente aparecem ao lado do Stripe. Como Pix só liquida
+  em BRL, as cobranças OpenPix usam o **preço BRL** do mesmo plano/período e
+  a interface em inglês avisa ("Pix (charged in BRL)"). O plano ativado é o
+  mesmo. *(Regra a confirmar com o Rodrigo.)*
+- Pix recorrente exige CPF/CNPJ e endereço do pagador (obrigatório na
+  Woovi): a tela coleta só nessa opção, valida CPF/CNPJ (dígitos) e CEP no
+  servidor e envia só para a Woovi — **não gravamos CPF/CNPJ nem endereço**
+  no nosso banco. Tabela `subscriptions` (init.sql +
+  `db/migrate-subscriptions.sql` + garantia em runtime) guarda só o mínimo
+  operacional (correlationID, globalID, plano, valor, status, vencimento).
+- Webhooks do Pix Automático no mesmo `POST /api/webhooks/openpix`:
+  `PIX_AUTOMATIC_APPROVED` ativa assinatura e plano;
+  `PIX_AUTOMATIC_REJECTED` marca recusada sem ativar;
+  `PIX_AUTOMATIC_COBR_COMPLETED` registra o pagamento do ciclo (idempotente)
+  e renova — se chegar antes da aprovação, registra sem ativar (a ativação
+  vem do APPROVED, recomendação da Woovi); `PIX_AUTOMATIC_COBR_REJECTED`
+  marca `past_due`. Aliases `OPENPIX:SUBSCRIPTION_*` também são aceitos.
+- Cancelamento: `POST /api/subscriptions/openpix/cancel` (dono + CSRF) chama
+  `PUT /api/v1/subscriptions/{globalID}/cancel` na Woovi e só marca
+  cancelada localmente se a Woovi confirmar. `GET /api/subscriptions/openpix`
+  devolve o status para o cartão Assinatura.
+- Jornada 1 (`PUSH_NOTIFICATION`, autorização direta no app do banco) NÃO é
+  usada: exige habilitação da conta pelo suporte da Woovi.
 - **Sem chave no `.env`, respondem 503 honesto** ("pagamento não configurado —
   nenhuma cobrança foi feita"). Nunca fingem cobrança.
 - **Só o webhook confirmado ativa o plano** — nunca o retorno do navegador
@@ -197,7 +226,8 @@ MIT
   sem chaves, mantém o comportamento anterior declarado
   (`checkout_connected:false`) para não quebrar a operação.
 - Front: botões de assinar na home e cartão "Assinatura" na área logada;
-  en/USD vai direto ao Stripe, pt/BRL oferece Pix (OpenPix) ou cartão (Stripe).
+  três opções em todas as regiões: Pix avulso, Pix recorrente e cartão
+  Stripe (Pix sempre cobrado em BRL, com aviso na interface fora do pt).
 
 ### O que o Rodrigo precisa criar para ativar (checklist)
 
@@ -217,6 +247,8 @@ MIT
 4. Aprovar (ou ajustar) os preços USD provisórios acima.
 5. Primeiro teste real: com chaves de teste do Stripe, assinar um plano logado
    e conferir a linha `paid` em `payments` e o plano do tenant; no Pix, uma
-   cobrança de valor baixo e conferir o webhook liberando o plano.
+   cobrança de valor baixo e conferir o webhook liberando o plano; no Pix
+   recorrente, autorizar com uma conta real, conferir `subscriptions` ativa,
+   o ciclo em `payments` e testar o cancelamento.
 6. Quando o domínio dos EUA for apontado: DNS de multipromoter.com (+ www)
    para a VPS, certificado HTTPS e, se quiser, `PUBLIC_BASE_URL` por domínio.

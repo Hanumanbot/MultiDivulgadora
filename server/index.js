@@ -425,6 +425,104 @@ function planAmountCents(planId, period, currency) {
   const total = period === 'annual' ? monthly * 0.8 * 12 : monthly;
   return Math.round(total * 100);
 }
+
+// Assinaturas recorrentes (Pix Automático OpenPix/Woovi): idempotente nos
+// 3 lugares (init.sql + db/migrate-subscriptions.sql + runtime). Não grava
+// CPF/CNPJ nem endereço do cliente: esses dados vão só para a Woovi na
+// criação; aqui fica só o mínimo operacional da assinatura.
+let subscriptionsSchemaReady = false;
+async function ensureSubscriptionsSchema() {
+  if (subscriptionsSchemaReady) return true;
+  if (!pool) return false;
+  await pool.query(`CREATE TABLE IF NOT EXISTS subscriptions (
+    id SERIAL PRIMARY KEY,
+    tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    provider TEXT NOT NULL DEFAULT 'openpix' CHECK (provider IN ('openpix')),
+    correlation_id TEXT NOT NULL,
+    external_id TEXT,
+    recurrency_id TEXT,
+    plan TEXT NOT NULL,
+    billing_period TEXT NOT NULL DEFAULT 'monthly' CHECK (billing_period IN ('monthly','annual')),
+    currency TEXT NOT NULL DEFAULT 'BRL',
+    amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0),
+    status TEXT NOT NULL DEFAULT 'pending_authorization'
+      CHECK (status IN ('pending_authorization','active','rejected','cancelled','past_due')),
+    next_charge_at TIMESTAMPTZ,
+    last_paid_at TIMESTAMPTZ,
+    authorized_at TIMESTAMPTZ,
+    cancelled_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (provider, correlation_id)
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_subscriptions_external
+    ON subscriptions(provider, external_id) WHERE external_id IS NOT NULL AND external_id <> '';
+  CREATE INDEX IF NOT EXISTS idx_subscriptions_tenant ON subscriptions(tenant_id, created_at DESC);`);
+  subscriptionsSchemaReady = true;
+  return true;
+}
+function validTaxId(v) {
+  const d = digits(v);
+  if (/^(\d)\1+$/.test(d)) return false;
+  const check = (len, weights) => {
+    let sum = 0;
+    for (let i = 0; i < len; i++) sum += Number(d[i]) * weights(i);
+    const rest = sum % 11;
+    return (rest < 2 ? 0 : 11 - rest) === Number(d[len]);
+  };
+  if (d.length === 11) return check(9, (i) => 10 - i) && check(10, (i) => 11 - i);
+  if (d.length === 14) {
+    return check(12, (i) => (i < 4 ? 5 - i : 13 - i)) && check(13, (i) => (i < 5 ? 6 - i : 14 - i));
+  }
+  return false;
+}
+const BR_UFS = new Set(['AC','AL','AP','AM','BA','CE','DF','ES','GO','MA','MT','MS','MG','PA','PB','PR','PE','PI','RJ','RN','RS','RO','RR','SC','SP','SE','TO']);
+// Valida e normaliza o cliente do Pix Automático. Retorna {customer} ou
+// {error}. CPF/CNPJ e endereço NÃO são persistidos por nós.
+function recurringCustomer(body, fallback) {
+  const c = (body && body.customer) || {};
+  const a = c.address || {};
+  const str = (v, max) => typeof v === 'string' ? v.trim().slice(0, max) : '';
+  const name = str(c.name, 120) || fallback.name || '';
+  const email = (str(c.email, 160) || fallback.email || '').toLowerCase();
+  let phone = digits(c.phone || fallback.phone || '');
+  if (phone.length === 10 || phone.length === 11) phone = '55' + phone;
+  const taxID = digits(c.taxID || c.tax_id || '');
+  const address = {
+    zipcode: digits(a.zipcode || a.zip_code || a.cep || ''),
+    street: str(a.street, 160), number: str(String(a.number || ''), 20),
+    neighborhood: str(a.neighborhood, 100), city: str(a.city, 100),
+    state: str(a.state, 2).toUpperCase(), complement: str(a.complement, 100),
+  };
+  if (name.length < 2) return { error: 'Informe o nome completo do pagador' };
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return { error: 'Informe um e-mail válido do pagador' };
+  if (!/^55\d{10,11}$/.test(phone)) return { error: 'Informe o telefone/WhatsApp do pagador com DDD' };
+  if (!validTaxId(taxID)) return { error: 'CPF/CNPJ inválido — confira os dígitos' };
+  if (!/^\d{8}$/.test(address.zipcode)) return { error: 'CEP inválido — informe os 8 dígitos' };
+  if (!address.street || !address.number || !address.neighborhood || !address.city) {
+    return { error: 'Endereço incompleto — rua, número, bairro e cidade são obrigatórios no Pix recorrente' };
+  }
+  if (!BR_UFS.has(address.state)) return { error: 'UF inválida' };
+  if (!address.complement) delete address.complement;
+  return { customer: { name, taxID, email, phone, address } };
+}
+async function findSubscription({ correlationId, externalId, recurrencyId }) {
+  await ensureSubscriptionsSchema();
+  const r = await query(
+    `SELECT * FROM subscriptions WHERE provider='openpix' AND (
+       ($1::text IS NOT NULL AND correlation_id=$1) OR
+       ($2::text IS NOT NULL AND external_id=$2) OR
+       ($3::text IS NOT NULL AND recurrency_id=$3))
+     ORDER BY created_at DESC LIMIT 1`,
+    [correlationId || null, externalId || null, recurrencyId || null]);
+  return r.rows[0] || null;
+}
+function nextChargeDate(period, from) {
+  const d = new Date(from || Date.now());
+  if (period === 'annual') d.setFullYear(d.getFullYear() + 1);
+  else d.setMonth(d.getMonth() + 1);
+  return d;
+}
 function stripeSignatureValid(rawBody, header) {
   if (!STRIPE_WEBHOOK_SECRET || !header) return false;
   const parts = Object.fromEntries(String(header).split(',').map((kv) => {
@@ -814,8 +912,78 @@ async function handle(req, res) {
       if (!openpixSignatureValid(raw, req)) return send(res, 400, { error: 'Assinatura inválida' });
       if (!requireDb(res)) return;
       const event = JSON.parse(raw.toString('utf8'));
+      const eventName = String(event.event || '');
+      // Pix Automático (recorrente). Nomes oficiais atuais da Woovi:
+      // PIX_AUTOMATIC_APPROVED / _REJECTED / _COBR_COMPLETED / _COBR_REJECTED.
+      // Aliases OPENPIX:SUBSCRIPTION_* aceitos defensivamente (documentação
+      // de prompts da própria Woovi usa esses nomes).
+      const subObj = event.subscription || (event.pixRecurring || event.globalID ? event : null);
+      const isApproved = eventName === 'PIX_AUTOMATIC_APPROVED' || eventName === 'OPENPIX:SUBSCRIPTION_AUTHORIZED';
+      const isRejected = eventName === 'PIX_AUTOMATIC_REJECTED' || eventName === 'OPENPIX:SUBSCRIPTION_REJECTED';
+      const isCancelled = eventName === 'OPENPIX:SUBSCRIPTION_CANCELLED' || eventName === 'PIX_AUTOMATIC_CANCELLED';
+      const isCobrCompleted = eventName === 'PIX_AUTOMATIC_COBR_COMPLETED';
+      const isCobrRejected = eventName === 'PIX_AUTOMATIC_COBR_REJECTED';
+      if (isApproved || isRejected || isCancelled || isCobrCompleted || isCobrRejected) {
+        const cobr = event.cobr || {};
+        const sub = await findSubscription({
+          correlationId: (subObj && subObj.correlationID) || event.correlationID || null,
+          externalId: event.paymentSubscriptionGlobalID || (subObj && subObj.globalID) || null,
+          recurrencyId: cobr.recurrencyId || (subObj && subObj.pixRecurring && subObj.pixRecurring.recurrencyId) || null,
+        });
+        if (sub) {
+          if (isApproved && sub.status !== 'cancelled') {
+            await query(
+              `UPDATE subscriptions SET status='active', authorized_at=COALESCE(authorized_at, now()),
+                 external_id=COALESCE(external_id, $2), recurrency_id=COALESCE(recurrency_id, $3),
+                 next_charge_at=COALESCE(next_charge_at, $4), updated_at=now() WHERE id=$1`,
+              [sub.id, (subObj && subObj.globalID) || null,
+               (subObj && subObj.pixRecurring && subObj.pixRecurring.recurrencyId) || null,
+               nextChargeDate(sub.billing_period)]);
+            await query('UPDATE tenants SET plan=$1, billing_period=$2 WHERE id=$3',
+              [sub.plan, sub.billing_period, sub.tenant_id]);
+          } else if (isRejected && sub.status !== 'cancelled' && sub.status !== 'active') {
+            // Recusada: recorrência inativa, plano NÃO é ativado por aqui.
+            await query("UPDATE subscriptions SET status='rejected', updated_at=now() WHERE id=$1", [sub.id]);
+          } else if (isCancelled) {
+            await query("UPDATE subscriptions SET status='cancelled', cancelled_at=COALESCE(cancelled_at, now()), updated_at=now() WHERE id=$1", [sub.id]);
+          } else if (isCobrCompleted) {
+            // Cada ciclo pago: payment idempotente pelo id da parcela/cobR.
+            const cycleId = String(cobr.identifierId || event.globalID ||
+              (sub.correlation_id + ':' + (event.installmentNumber || event.dateGenerateCharge || '')));
+            if (sub.status === 'active' || sub.status === 'past_due') {
+              await confirmPayment({
+                provider: 'openpix', externalId: 'cobr:' + cycleId,
+                tenantId: sub.tenant_id, plan: sub.plan, period: sub.billing_period,
+                currency: sub.currency, amountCents: Number(event.value || cobr.value || sub.amount_cents),
+              });
+            } else {
+              // Parcela paga mas autorização ainda não aprovada (a ordem dos
+              // webhooks é livre) ou recusada: registra o pagamento SEM
+              // ativar o plano. A ativação vem do PIX_AUTOMATIC_APPROVED —
+              // recomendação expressa da Woovi para a jornada 3.
+              await ensurePaymentsSchema();
+              await query(
+                `INSERT INTO payments (tenant_id, provider, external_id, plan, billing_period, currency, amount_cents, status, paid_at)
+                 VALUES ($1,'openpix',$2,$3,$4,$5,$6,'paid',now())
+                 ON CONFLICT (provider, external_id) DO UPDATE
+                   SET status='paid', paid_at=COALESCE(payments.paid_at, now()), updated_at=now()`,
+                [sub.tenant_id, 'cobr:' + cycleId, sub.plan, sub.billing_period, sub.currency,
+                 Number(event.value || cobr.value || sub.amount_cents)]);
+            }
+            await query(
+              `UPDATE subscriptions SET last_paid_at=now(), next_charge_at=$2,
+                 status=CASE WHEN status='past_due' THEN 'active' ELSE status END,
+                 updated_at=now() WHERE id=$1`,
+              [sub.id, nextChargeDate(sub.billing_period, event.dateGenerateCharge || Date.now())]);
+          } else if (isCobrRejected && sub.status === 'active') {
+            await query("UPDATE subscriptions SET status='past_due', updated_at=now() WHERE id=$1", [sub.id]);
+          }
+        }
+        return send(res, 200, { received: true });
+      }
+      // Pix avulso (cobrança única), como já existia.
       const charge = event.charge || (event.pix && event.pix.charge) || {};
-      const completed = event.event === 'OPENPIX:CHARGE_COMPLETED' || charge.status === 'COMPLETED';
+      const completed = eventName === 'OPENPIX:CHARGE_COMPLETED' || charge.status === 'COMPLETED';
       if (completed && charge.correlationID) {
         await ensurePaymentsSchema();
         const r = await query(
@@ -838,7 +1006,7 @@ async function handle(req, res) {
   if (p === '/api/checkout/stripe' && method === 'POST' && !STRIPE_SECRET_KEY) {
     return send(res, 503, { error: 'Pagamento com cartão não configurado (STRIPE_SECRET_KEY) — nenhuma cobrança foi feita.' });
   }
-  if (p === '/api/checkout/openpix' && method === 'POST' && !OPENPIX_APP_ID) {
+  if ((p === '/api/checkout/openpix' || p === '/api/checkout/openpix-recurring') && method === 'POST' && !OPENPIX_APP_ID) {
     return send(res, 503, { error: 'Pagamento Pix não configurado (OPENPIX_APP_ID) — nenhuma cobrança foi feita.' });
   }
 
@@ -1010,6 +1178,120 @@ async function handle(req, res) {
         br_code: charge.brCode || null, qr_code_image: charge.qrCodeImage || null,
         payment_link_url: charge.paymentLinkUrl || null,
       });
+    } catch (e) { return serverError(res, e); }
+  }
+
+  // --- Pix recorrente (Pix Automático OpenPix/Woovi) ---
+  // Mantém o Pix avulso acima. Jornada 3 (PAYMENT_ON_APPROVAL): o cliente
+  // paga a primeira parcela e autoriza a recorrência no mesmo QR/link.
+  if (p === '/api/checkout/openpix-recurring' && method === 'POST') {
+    if (!requireDb(res)) return;
+    if (req.session.role !== 'owner' && !req.session.is_admin) return send(res, 403, { error: 'Só o dono da conta pode assinar um plano' });
+    try {
+      const body = await readJson(req, 256 * 1024);
+      const plan = String(body.plan || '');
+      const period = body.billing_period === 'annual' ? 'annual' : 'monthly';
+      if (!PLANS[plan] || plan === 'free') return send(res, 400, { error: 'Plano inválido para checkout' });
+      const u = await query('SELECT name, email, phone FROM users WHERE id=$1', [req.session.userId]);
+      const fb = u.rows[0] || {};
+      const checked = recurringCustomer(body, { name: fb.name, email: fb.email, phone: fb.phone });
+      if (checked.error) return send(res, 400, { error: checked.error });
+      await ensureSubscriptionsSchema();
+      const existing = await query(
+        "SELECT id, status FROM subscriptions WHERE tenant_id=$1 AND provider='openpix' AND status IN ('active','past_due','pending_authorization') ORDER BY created_at DESC LIMIT 1",
+        [req.session.tenantId]);
+      if (existing.rows.length && existing.rows[0].status !== 'pending_authorization') {
+        return send(res, 409, { error: 'Já existe uma assinatura Pix recorrente ativa nesta conta. Cancele a atual antes de criar outra.' });
+      }
+      if (existing.rows.length) {
+        // Tentativa anterior não autorizada: encerra localmente para não
+        // bloquear nova tentativa. Se o QR antigo for lido depois, o
+        // webhook encontra a assinatura cancelada e não ativa o plano.
+        await query("UPDATE subscriptions SET status='cancelled', cancelled_at=now(), updated_at=now() WHERE id=$1", [existing.rows[0].id]);
+      }
+      const amount = planAmountCents(plan, period, 'BRL');
+      const correlationID = 'md-sub-' + req.session.tenantId + '-' + plan + '-' + period + '-' + crypto.randomUUID();
+      const ins = await query(
+        `INSERT INTO subscriptions (tenant_id, provider, correlation_id, plan, billing_period, currency, amount_cents, status)
+         VALUES ($1,'openpix',$2,$3,$4,'BRL',$5,'pending_authorization') RETURNING id`,
+        [req.session.tenantId, correlationID, plan, period, amount]);
+      const subId = ins.rows[0].id;
+      const todaySP = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/Sao_Paulo', day: 'numeric' }).format(new Date()));
+      const r = await fetch('https://api.woovi.com/api/v1/subscriptions', {
+        method: 'POST',
+        headers: { Authorization: OPENPIX_APP_ID, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'Multi Divulgadora — ' + PLANS[plan].name,
+          value: amount,
+          customer: checked.customer,
+          correlationID,
+          comment: ('Plano ' + PLANS[plan].name + ' ' + (period === 'annual' ? 'anual' : 'mensal')).slice(0, 29),
+          frequency: period === 'annual' ? 'ANNUALLY' : 'MONTHLY',
+          type: 'PIX_RECURRING',
+          pixRecurringOptions: { journey: 'PAYMENT_ON_APPROVAL', retryPolicy: 'THREE_RETRIES_7_DAYS' },
+          dayGenerateCharge: todaySP,
+          dayDue: 3,
+        }),
+      });
+      const data = await r.json().catch(() => ({}));
+      const sub = data && data.subscription ? data.subscription : null;
+      if (!r.ok || !sub) {
+        await query("UPDATE subscriptions SET status='cancelled', cancelled_at=now(), updated_at=now() WHERE id=$1", [subId]);
+        console.error('[openpix] assinatura recorrente falhou:', r.status, data && (data.error || data.message));
+        return send(res, 502, { error: 'Não foi possível criar a assinatura Pix recorrente na OpenPix — confira os dados e tente novamente.' });
+      }
+      const recurring = sub.pixRecurring || {};
+      await query(
+        'UPDATE subscriptions SET external_id=$2, recurrency_id=$3, updated_at=now() WHERE id=$1',
+        [subId, sub.globalID || null, recurring.recurrencyId || null]);
+      return send(res, 200, {
+        provider: 'openpix', recurring: true, correlation_id: correlationID,
+        currency: 'BRL', amount_cents: amount, billing_period: period,
+        status: 'pending_authorization',
+        br_code: recurring.emv || null, qr_code_image: null,
+        payment_link_url: sub.paymentLinkUrl || null,
+      });
+    } catch (e) { return serverError(res, e); }
+  }
+  if (p === '/api/subscriptions/openpix' && method === 'GET') {
+    if (!requireDb(res)) return;
+    try {
+      await ensureSubscriptionsSchema();
+      const r = await query(
+        `SELECT correlation_id, plan, billing_period, currency, amount_cents, status,
+                next_charge_at, last_paid_at, authorized_at, created_at
+           FROM subscriptions WHERE tenant_id=$1 AND provider='openpix'
+          ORDER BY created_at DESC LIMIT 1`, [req.session.tenantId]);
+      return send(res, 200, { subscription: r.rows[0] || null });
+    } catch (e) { return serverError(res, e); }
+  }
+  if (p === '/api/subscriptions/openpix/cancel' && method === 'POST') {
+    if (!requireDb(res)) return;
+    if (req.session.role !== 'owner' && !req.session.is_admin) return send(res, 403, { error: 'Só o dono da conta pode cancelar a assinatura' });
+    if (!OPENPIX_APP_ID) return send(res, 503, { error: 'Pagamento Pix não configurado (OPENPIX_APP_ID) — nada foi cancelado.' });
+    try {
+      await ensureSubscriptionsSchema();
+      const r = await query(
+        `SELECT id, correlation_id, external_id, status FROM subscriptions
+          WHERE tenant_id=$1 AND provider='openpix'
+            AND status IN ('active','past_due','pending_authorization')
+          ORDER BY created_at DESC LIMIT 1`, [req.session.tenantId]);
+      if (!r.rows.length) return send(res, 404, { error: 'Nenhuma assinatura Pix recorrente ativa nesta conta' });
+      const sub = r.rows[0];
+      // Rota oficial: PUT /api/v1/subscriptions/{id}/cancel (id = globalID).
+      const wooviId = sub.external_id || sub.correlation_id;
+      const resp = await fetch('https://api.woovi.com/api/v1/subscriptions/' + encodeURIComponent(wooviId) + '/cancel', {
+        method: 'PUT',
+        headers: { Authorization: OPENPIX_APP_ID, 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      if (!resp.ok) {
+        const data = await resp.json().catch(() => ({}));
+        console.error('[openpix] cancelamento falhou:', resp.status, data && (data.error || data.message));
+        return send(res, 502, { error: 'Não foi possível cancelar na OpenPix — a assinatura continua ativa. Tente novamente.' });
+      }
+      await query("UPDATE subscriptions SET status='cancelled', cancelled_at=now(), updated_at=now() WHERE id=$1", [sub.id]);
+      return send(res, 200, { cancelled: true });
     } catch (e) { return serverError(res, e); }
   }
 
