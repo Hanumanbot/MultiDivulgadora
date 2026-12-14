@@ -34,6 +34,69 @@ function isAdminEmail(email) { return ADMIN_EMAILS.has(String(email || '').toLow
 // Provedor de envio de WhatsApp (Evolution API ou similar). Opcional:
 // sem ele a fila fica em "queued" e NADA é marcado como enviado.
 const WHATSAPP_PROVIDER_URL = (process.env.WHATSAPP_PROVIDER_URL || '').replace(/\/$/, '');
+
+// Pagamentos de assinatura: Stripe (cartão, EUA/internacional) e
+// OpenPix/Woovi (Pix, Brasil). Sem SDK: HTTPS nativo. Chaves SÓ por env;
+// sem chave o checkout responde 503 honesto e nada é cobrado/ativado.
+const STRIPE_SECRET_KEY = process.env.STRIPE_SECRET_KEY || '';
+const STRIPE_WEBHOOK_SECRET = process.env.STRIPE_WEBHOOK_SECRET || '';
+const OPENPIX_APP_ID = process.env.OPENPIX_APP_ID || '';
+const OPENPIX_WEBHOOK_PUBLIC_KEY = process.env.OPENPIX_WEBHOOK_PUBLIC_KEY || '';
+const OPENPIX_WEBHOOK_SECRET = process.env.OPENPIX_WEBHOOK_SECRET || '';
+const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || '').replace(/\/$/, '');
+// Preços USD mensais PROVISÓRIOS (aprovação do Rodrigo pendente; espelho em
+// public/i18n.js). Sem conversão automática de câmbio.
+const PLAN_PRICES_USD = { free: 0, ini: 12, pro: 19, cre: 29, emp: 59 };
+const PLAN_NAMES_I18N = {
+  en: { free: 'Free', ini: 'Starter', pro: 'Pro', cre: 'Creators', emp: 'Business' },
+  es: { free: 'Gratis', ini: 'Inicial', pro: 'Pro', cre: 'Creators', emp: 'Empresarial' },
+};
+// Regra única de marca/região (espelho em public/i18n.js): o domínio dos EUA
+// ainda pode não resolver; a regra fica pronta para quando o DNS apontar.
+function regionOf(req, lang) {
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(':')[0].toLowerCase();
+  if (host === 'multipromoter.com' || host === 'www.multipromoter.com') {
+    return { brand: 'Multi Promoter', lang: lang || 'en', currency: 'USD', provider: 'stripe' };
+  }
+  const l = ['pt', 'en', 'es'].includes(lang) ? lang : 'pt';
+  return { brand: l === 'en' ? 'Multi Promoter' : 'Multi Divulgadora', lang: l, currency: l === 'pt' ? 'BRL' : 'USD', provider: null };
+}
+const FEATURES_I18N = {
+  en: {
+    'Post sob demanda': 'On-demand posts', 'Links de afiliado automáticos': 'Automatic affiliate links',
+    'Vitrine básica': 'Basic storefront', 'Link de pagamento IA': 'AI payment link',
+    'Gerador de ofertas sem limite': 'Unlimited offer generator', 'Imagens para Instagram': 'Instagram images',
+    'Vitrine personalizada': 'Custom storefront', 'Promoções no WhatsApp': 'WhatsApp promotions',
+    'Tudo do Iniciante': 'Everything in Starter', 'Gestão de leads': 'Lead management',
+    'Espelhamento e modo clone': 'Mirroring and clone mode', 'Link preview': 'Link preview',
+    'Filas e agendamento': 'Queues and scheduling', 'Fura fila e marcar todos': 'Queue jump and tag everyone',
+    'Segmentação por nicho': 'Niche segmentation', 'SubID por marketplace': 'SubID per marketplace',
+    'Respostas no Instagram': 'Instagram replies', 'Tudo do Pro': 'Everything in Pro',
+    'Conexão extra por R$ 29,90': 'Extra connection available', 'Tudo do Creators': 'Everything in Creators',
+    '2 números conectados': '2 connected numbers', 'Infraestrutura dedicada': 'Dedicated infrastructure',
+    'Consultoria de configuração': 'Setup consulting',
+  },
+  es: {
+    'Post sob demanda': 'Publicaciones bajo demanda', 'Links de afiliado automáticos': 'Links de afiliado automáticos',
+    'Vitrine básica': 'Vitrina básica', 'Link de pagamento IA': 'Link de pago con IA',
+    'Gerador de ofertas sem limite': 'Generador de ofertas sin límite', 'Imagens para Instagram': 'Imágenes para Instagram',
+    'Vitrine personalizada': 'Vitrina personalizada', 'Promoções no WhatsApp': 'Promociones en WhatsApp',
+    'Tudo do Iniciante': 'Todo lo del Inicial', 'Gestão de leads': 'Gestión de leads',
+    'Espelhamento e modo clone': 'Espejo y modo clon', 'Link preview': 'Vista previa de links',
+    'Filas e agendamento': 'Colas y programación', 'Fura fila e marcar todos': 'Saltar la cola y etiquetar a todos',
+    'Segmentação por nicho': 'Segmentación por nicho', 'SubID por marketplace': 'SubID por marketplace',
+    'Respostas no Instagram': 'Respuestas en Instagram', 'Tudo do Pro': 'Todo lo del Pro',
+    'Conexão extra por R$ 29,90': 'Conexión extra disponible', 'Tudo do Creators': 'Todo lo de Creators',
+    '2 números conectados': '2 números conectados', 'Infraestrutura dedicada': 'Infraestructura dedicada',
+    'Consultoria de configuração': 'Consultoría de configuración',
+  },
+};
+function checkoutConfigured() { return !!(STRIPE_SECRET_KEY || OPENPIX_APP_ID); }
+function publicBaseUrl(req) {
+  if (PUBLIC_BASE_URL) return PUBLIC_BASE_URL;
+  const proto = req.headers['x-forwarded-proto'] || (req.socket.encrypted ? 'https' : 'http');
+  return proto + '://' + (req.headers['x-forwarded-host'] || req.headers.host || 'multidivulgadora.com.br');
+}
 const WHATSAPP_PROVIDER_TOKEN = process.env.WHATSAPP_PROVIDER_TOKEN || '';
 
 // Chave de criptografia das chaves de IA dos clientes (AES-256-GCM, 32 bytes em hex).
@@ -311,6 +374,94 @@ async function ensureAffiliateSchema() {
   affiliateSchemaReady = true;
   return true;
 }
+// Tabela payments: idempotente (init.sql + db/migrate-payments.sql + runtime).
+let paymentsSchemaReady = false;
+async function ensurePaymentsSchema() {
+  if (paymentsSchemaReady) return true;
+  if (!pool) return false;
+  await pool.query(`CREATE TABLE IF NOT EXISTS payments (
+    id SERIAL PRIMARY KEY,
+    tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    provider TEXT NOT NULL CHECK (provider IN ('stripe','openpix')),
+    external_id TEXT NOT NULL,
+    plan TEXT NOT NULL,
+    billing_period TEXT NOT NULL DEFAULT 'monthly' CHECK (billing_period IN ('monthly','annual')),
+    currency TEXT NOT NULL,
+    amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0),
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','paid','failed','cancelled','refunded')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    paid_at TIMESTAMPTZ,
+    UNIQUE (provider, external_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_payments_tenant ON payments(tenant_id, created_at DESC);`);
+  paymentsSchemaReady = true;
+  return true;
+}
+// Só o webhook confirmado ativa o plano. Idempotente por (provider, external_id):
+// reentrega do mesmo evento não duplica nem rebaixa um pagamento já pago.
+async function confirmPayment({ provider, externalId, tenantId, plan, period, currency, amountCents }) {
+  await ensurePaymentsSchema();
+  const r = await query(
+    `INSERT INTO payments (tenant_id, provider, external_id, plan, billing_period, currency, amount_cents, status, paid_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,'paid',now())
+     ON CONFLICT (provider, external_id) DO UPDATE
+       SET status='paid', paid_at=COALESCE(payments.paid_at, now()), updated_at=now()
+     RETURNING id, tenant_id, plan, billing_period`,
+    [tenantId, provider, externalId, plan, period, currency, amountCents]);
+  const row = r.rows[0];
+  await query('UPDATE tenants SET plan=$1, billing_period=$2 WHERE id=$3', [row.plan, row.billing_period, row.tenant_id]);
+  return row;
+}
+async function recordPendingPayment({ provider, externalId, tenantId, plan, period, currency, amountCents }) {
+  await ensurePaymentsSchema();
+  await query(
+    `INSERT INTO payments (tenant_id, provider, external_id, plan, billing_period, currency, amount_cents, status)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,'pending') ON CONFLICT (provider, external_id) DO NOTHING`,
+    [tenantId, provider, externalId, plan, period, currency, amountCents]);
+}
+function planAmountCents(planId, period, currency) {
+  const monthly = currency === 'USD' ? (PLAN_PRICES_USD[planId] || 0) : planOf(planId).price_monthly;
+  const total = period === 'annual' ? monthly * 0.8 * 12 : monthly;
+  return Math.round(total * 100);
+}
+function stripeSignatureValid(rawBody, header) {
+  if (!STRIPE_WEBHOOK_SECRET || !header) return false;
+  const parts = Object.fromEntries(String(header).split(',').map((kv) => {
+    const i = kv.indexOf('='); return [kv.slice(0, i).trim(), kv.slice(i + 1).trim()];
+  }));
+  const ts = Number(parts.t);
+  if (!ts || Math.abs(Date.now() / 1000 - ts) > 300) return false;
+  const expected = crypto.createHmac('sha256', STRIPE_WEBHOOK_SECRET)
+    .update(parts.t + '.' + rawBody.toString('utf8')).digest('hex');
+  const given = String(parts.v1 || '');
+  return given.length === expected.length &&
+    crypto.timingSafeEqual(Buffer.from(given), Buffer.from(expected));
+}
+function openpixSignatureValid(rawBody, req) {
+  // Esquema recomendado da Woovi: RSA-SHA256 em x-webhook-signature,
+  // verificado com a chave pública da conta (OPENPIX_WEBHOOK_PUBLIC_KEY,
+  // PEM ou base64 do PEM). Fallback legado: HMAC-SHA1 base64 em
+  // x-openpix-signature com OPENPIX_WEBHOOK_SECRET.
+  const rsaSig = req.headers['x-webhook-signature'];
+  if (OPENPIX_WEBHOOK_PUBLIC_KEY && rsaSig) {
+    try {
+      let pem = OPENPIX_WEBHOOK_PUBLIC_KEY.trim();
+      if (!pem.includes('BEGIN')) pem = Buffer.from(pem, 'base64').toString('utf8');
+      const verify = crypto.createVerify('RSA-SHA256');
+      verify.update(rawBody); verify.end();
+      return verify.verify(pem, Buffer.from(String(rsaSig), 'base64'));
+    } catch (e) { return false; }
+  }
+  const hmacSig = req.headers['x-openpix-signature'];
+  if (OPENPIX_WEBHOOK_SECRET && hmacSig) {
+    const expected = crypto.createHmac('sha1', OPENPIX_WEBHOOK_SECRET).update(rawBody).digest('base64');
+    const given = String(hmacSig);
+    return given.length === expected.length &&
+      crypto.timingSafeEqual(Buffer.from(given), Buffer.from(expected));
+  }
+  return false;
+}
 const AFFILIATE_MARKETPLACES = ['shopee', 'tiktok', 'mercado_livre', 'outro'];
 function validCommissionPct(v) {
   const n = typeof v === 'string' ? Number(v.replace(',', '.')) : Number(v);
@@ -457,15 +608,25 @@ async function handle(req, res) {
   }
   // --- Planos (públicos, funcionam sem banco) ---
   if (p === '/api/plans' && method === 'GET') {
-    const period = url.searchParams.get('period') === 'annual' ? 'annual' : 'monthly';
-    const plans = Object.values(PLANS).map((pl) => ({
-      id: pl.id, name: pl.name, price_monthly: planPrice(pl, period), price_monthly_full: pl.price_monthly,
-      billing_period: period, annual_discount_pct: pl.annual_discount_pct, guarantee_days: pl.guarantee_days,
-      groups_limit: pl.groups_limit, connections_limit: pl.connections_limit, resellers_limit: pl.resellers_limit,
-      features: pl.features, popular: !!pl.popular, from_price: !!pl.from_price,
-      annual_total: pl.price_monthly ? Math.round(planPrice(pl, 'annual') * 12 * 100) / 100 : 0,
-    }));
-    return send(res, 200, { plans });
+    const period = ['annual', 'a'].includes(url.searchParams.get('period')) ? 'annual' : 'monthly';
+    const langParam = String(url.searchParams.get('lang') || '').slice(0, 2).toLowerCase();
+    const region = regionOf(req, ['pt', 'en', 'es'].includes(langParam) ? langParam : null);
+    const usd = region.currency === 'USD';
+    const plans = Object.values(PLANS).map((pl) => {
+      const monthlyFull = usd ? (PLAN_PRICES_USD[pl.id] || 0) : pl.price_monthly;
+      const monthly = period === 'annual' ? Math.round(monthlyFull * 0.8 * 100) / 100 : monthlyFull;
+      return {
+        id: pl.id,
+        name: (PLAN_NAMES_I18N[region.lang] && PLAN_NAMES_I18N[region.lang][pl.id]) || pl.name,
+        price_monthly: monthly, price_monthly_full: monthlyFull,
+        currency: region.currency, billing_period: period,
+        annual_discount_pct: pl.annual_discount_pct, guarantee_days: pl.guarantee_days,
+        groups_limit: pl.groups_limit, connections_limit: pl.connections_limit, resellers_limit: pl.resellers_limit,
+        features: pl.features.map((f) => (FEATURES_I18N[region.lang] || {})[f] || f), popular: !!pl.popular, from_price: !!pl.from_price,
+        annual_total: monthlyFull ? Math.round(monthlyFull * 0.8 * 12 * 100) / 100 : 0,
+      };
+    });
+    return send(res, 200, { plans, brand: region.brand, lang: region.lang, currency: region.currency, checkout_connected: checkoutConfigured() });
   }
   // --- Lead da home (público, sem sessão) ---
   if (p === '/api/leads' && method === 'POST') {
@@ -614,6 +775,73 @@ async function handle(req, res) {
     } catch (e) { return serverError(res, e); }
   }
 
+  // --- Webhooks de pagamento (públicos, mas com assinatura verificada) ---
+  // Só o webhook confirmado ativa o plano — nunca o retorno do navegador.
+  if (p === '/api/webhooks/stripe' && method === 'POST') {
+    if (!STRIPE_WEBHOOK_SECRET) return send(res, 503, { error: 'Webhook Stripe não configurado (STRIPE_WEBHOOK_SECRET)' });
+    try {
+      const raw = await readBody(req, 1024 * 1024);
+      if (!stripeSignatureValid(raw, req.headers['stripe-signature'])) {
+        return send(res, 400, { error: 'Assinatura inválida' });
+      }
+      if (!requireDb(res)) return;
+      const event = JSON.parse(raw.toString('utf8'));
+      const obj = event && event.data && event.data.object ? event.data.object : {};
+      const paid = (event.type === 'checkout.session.completed' && obj.payment_status === 'paid') ||
+        event.type === 'checkout.session.async_payment_succeeded';
+      if (paid) {
+        const meta = obj.metadata || {};
+        const tenantId = Number(meta.tenant_id || obj.client_reference_id);
+        const plan = String(meta.plan || '');
+        const period = meta.billing_period === 'annual' ? 'annual' : 'monthly';
+        if (Number.isInteger(tenantId) && PLANS[plan] && plan !== 'free') {
+          await confirmPayment({
+            provider: 'stripe', externalId: String(obj.id), tenantId, plan, period,
+            currency: String(obj.currency || 'usd').toUpperCase(),
+            amountCents: Number(obj.amount_total || planAmountCents(plan, period, 'USD')),
+          });
+        }
+      }
+      return send(res, 200, { received: true });
+    } catch (e) { return serverError(res, e); }
+  }
+  if (p === '/api/webhooks/openpix' && method === 'POST') {
+    if (!OPENPIX_WEBHOOK_PUBLIC_KEY && !OPENPIX_WEBHOOK_SECRET) {
+      return send(res, 503, { error: 'Webhook OpenPix não configurado (OPENPIX_WEBHOOK_PUBLIC_KEY ou OPENPIX_WEBHOOK_SECRET)' });
+    }
+    try {
+      const raw = await readBody(req, 1024 * 1024);
+      if (!openpixSignatureValid(raw, req)) return send(res, 400, { error: 'Assinatura inválida' });
+      if (!requireDb(res)) return;
+      const event = JSON.parse(raw.toString('utf8'));
+      const charge = event.charge || (event.pix && event.pix.charge) || {};
+      const completed = event.event === 'OPENPIX:CHARGE_COMPLETED' || charge.status === 'COMPLETED';
+      if (completed && charge.correlationID) {
+        await ensurePaymentsSchema();
+        const r = await query(
+          "SELECT tenant_id, plan, billing_period, currency, amount_cents FROM payments WHERE provider='openpix' AND external_id=$1",
+          [String(charge.correlationID)]);
+        if (r.rows.length) {
+          const row = r.rows[0];
+          await confirmPayment({
+            provider: 'openpix', externalId: String(charge.correlationID),
+            tenantId: row.tenant_id, plan: row.plan, period: row.billing_period,
+            currency: row.currency, amountCents: Number(charge.value || row.amount_cents),
+          });
+        }
+      }
+      return send(res, 200, { received: true });
+    } catch (e) { return serverError(res, e); }
+  }
+  // Checkout sem chave configurada: 503 honesto antes mesmo da guarda de
+  // sessão (nunca finge cobrança). Com chave, segue para auth + CSRF abaixo.
+  if (p === '/api/checkout/stripe' && method === 'POST' && !STRIPE_SECRET_KEY) {
+    return send(res, 503, { error: 'Pagamento com cartão não configurado (STRIPE_SECRET_KEY) — nenhuma cobrança foi feita.' });
+  }
+  if (p === '/api/checkout/openpix' && method === 'POST' && !OPENPIX_APP_ID) {
+    return send(res, 503, { error: 'Pagamento Pix não configurado (OPENPIX_APP_ID) — nenhuma cobrança foi feita.' });
+  }
+
   // --- Guarda: /api/* exige sessão, exceto health, plans, POST /api/leads,
   // vitrine pública, /api/auth/me, /api/auth/logout, register e login ---
   const isPublicApi = p === '/api/health' || p === '/api/plans' || (p === '/api/leads' && method === 'POST') || (vitrineMatch && method === 'GET') || p === '/api/auth/me' || p === '/api/auth/logout' || ((p === '/api/auth/register' || p === '/api/auth/login') && method === 'POST');
@@ -701,8 +929,87 @@ async function handle(req, res) {
       const plan = String(body.plan || '');
       const period = body.billing_period === 'annual' ? 'annual' : 'monthly';
       if (!PLANS[plan]) return send(res, 400, { error: 'Plano inválido' });
+      // Com checkout configurado, plano pago NÃO é concedido de graça:
+      // só o webhook confirmado ativa. Sem chaves, mantém o comportamento
+      // atual declarado (checkout_connected:false) para não quebrar a operação.
+      if (plan !== 'free' && checkoutConfigured() && !req.session.is_admin) {
+        return send(res, 402, { error: 'Plano pago exige pagamento confirmado — use o checkout (Stripe ou Pix).', checkout_required: true, checkout_connected: true });
+      }
       await query('UPDATE tenants SET plan=$1, billing_period=$2 WHERE id=$3', [plan, period, req.session.tenantId]);
-      return send(res, 200, { saved: true, plan, billing_period: period, price_monthly: planPrice(PLANS[plan], period), checkout_connected: false, note: 'Plano registrado. Checkout/pagamento ainda não conectado — nenhuma cobrança foi feita.' });
+      return send(res, 200, { saved: true, plan, billing_period: period, price_monthly: planPrice(PLANS[plan], period), checkout_connected: checkoutConfigured(), note: checkoutConfigured() ? 'Plano registrado.' : 'Plano registrado. Checkout/pagamento ainda não conectado — nenhuma cobrança foi feita.' });
+    } catch (e) { return serverError(res, e); }
+  }
+
+  // --- Checkout de assinatura (Stripe cartão / OpenPix Pix) ---
+  if ((p === '/api/checkout/stripe' || p === '/api/checkout/openpix') && method === 'POST') {
+    if (!requireDb(res)) return;
+    if (req.session.role !== 'owner' && !req.session.is_admin) return send(res, 403, { error: 'Só o dono da conta pode assinar um plano' });
+    try {
+      const body = await readJson(req, 256 * 1024);
+      const plan = String(body.plan || '');
+      const period = body.billing_period === 'annual' ? 'annual' : 'monthly';
+      const lang = ['pt', 'en', 'es'].includes(body.lang) ? body.lang : null;
+      if (!PLANS[plan] || plan === 'free') return send(res, 400, { error: 'Plano inválido para checkout' });
+      const region = regionOf(req, lang);
+      const base = publicBaseUrl(req);
+      if (p === '/api/checkout/stripe') {
+        const currency = region.currency;
+        const amount = planAmountCents(plan, period, currency);
+        const form = new URLSearchParams({
+          mode: 'subscription',
+          success_url: base + '/app.html?checkout=success',
+          cancel_url: base + '/app.html?checkout=cancelled',
+          client_reference_id: String(req.session.tenantId),
+          'metadata[tenant_id]': String(req.session.tenantId),
+          'metadata[plan]': plan,
+          'metadata[billing_period]': period,
+          'subscription_data[metadata][tenant_id]': String(req.session.tenantId),
+          'subscription_data[metadata][plan]': plan,
+          'subscription_data[metadata][billing_period]': period,
+          'line_items[0][quantity]': '1',
+          'line_items[0][price_data][currency]': currency.toLowerCase(),
+          'line_items[0][price_data][unit_amount]': String(amount),
+          'line_items[0][price_data][recurring][interval]': period === 'annual' ? 'year' : 'month',
+          'line_items[0][price_data][product_data][name]': region.brand + ' — ' + ((PLAN_NAMES_I18N[region.lang] || {})[plan] || PLANS[plan].name),
+        });
+        const r = await fetch('https://api.stripe.com/v1/checkout/sessions', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + STRIPE_SECRET_KEY, 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: form.toString(),
+        });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok || !data.url) {
+          console.error('[stripe] checkout falhou:', r.status, data && data.error && data.error.message);
+          return send(res, 502, { error: 'Não foi possível criar o checkout no Stripe — tente novamente.' });
+        }
+        await recordPendingPayment({ provider: 'stripe', externalId: String(data.id), tenantId: req.session.tenantId, plan, period, currency, amountCents: amount });
+        return send(res, 200, { provider: 'stripe', url: data.url, currency, amount_cents: amount });
+      }
+      // OpenPix/Woovi: cobrança Pix em BRL (anual = total do ano à vista).
+      const amount = planAmountCents(plan, period, 'BRL');
+      const correlationID = 'md-' + req.session.tenantId + '-' + crypto.randomUUID();
+      const r = await fetch('https://api.woovi.com/api/v1/charge', {
+        method: 'POST',
+        headers: { Authorization: OPENPIX_APP_ID, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          correlationID,
+          value: amount,
+          comment: 'Multi Divulgadora — plano ' + PLANS[plan].name + ' (' + (period === 'annual' ? 'anual' : 'mensal') + ')',
+          expiresIn: 3600,
+        }),
+      });
+      const data = await r.json().catch(() => ({}));
+      const charge = data && data.charge ? data.charge : null;
+      if (!r.ok || !charge) {
+        console.error('[openpix] cobrança falhou:', r.status, data && (data.error || data.message));
+        return send(res, 502, { error: 'Não foi possível criar a cobrança Pix na OpenPix — tente novamente.' });
+      }
+      await recordPendingPayment({ provider: 'openpix', externalId: correlationID, tenantId: req.session.tenantId, plan, period, currency: 'BRL', amountCents: amount });
+      return send(res, 200, {
+        provider: 'openpix', correlation_id: correlationID, currency: 'BRL', amount_cents: amount,
+        br_code: charge.brCode || null, qr_code_image: charge.qrCodeImage || null,
+        payment_link_url: charge.paymentLinkUrl || null,
+      });
     } catch (e) { return serverError(res, e); }
   }
 
@@ -1442,6 +1749,11 @@ async function handle(req, res) {
     if (fs.existsSync(filePath) && fs.statSync(filePath).isDirectory()) filePath = path.join(filePath, 'index.html');
     if (!fs.existsSync(filePath)) return send(res, 404, 'Não encontrado', 'text');
     const ext = path.extname(filePath).toLowerCase();
+    if (ext === '.html' && !parseCookies(req).md_lang) {
+      const hint = String(req.headers['accept-language'] || '').toLowerCase();
+      const hinted = hint.startsWith('en') ? 'en' : (hint.startsWith('es') ? 'es' : (hint.startsWith('pt') ? 'pt' : null));
+      if (hinted) res.setHeader('Set-Cookie', 'md_lang_hint=' + hinted + '; Path=/; Max-Age=' + (30 * 24 * 60 * 60) + '; SameSite=Lax');
+    }
     const mime = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' }[ext] || 'application/octet-stream';
     res.writeHead(200, { 'Content-Type': mime });
     return fs.createReadStream(filePath).pipe(res);

@@ -149,3 +149,74 @@ Variáveis entre `{{chaves}}` (`{{produto}}`, `{{preco}}`, `{{link}}`, `{{subid}
 ## Licença
 
 MIT
+
+## Internacional: idiomas, marca e pagamentos (13/12/2026)
+
+### Idiomas e marca por região
+
+- Idiomas: **pt** (padrão), **en** (EUA) e **es** (América Latina), em `public/i18n.js`
+  (dicionário único; home, login, afiliado e área logada — navegação, títulos e
+  indicadores — traduzidos; privacidade/termos seguem em português com aviso
+  traduzido de que a versão em português prevalece).
+- Detecção automática pelo idioma do computador do cliente
+  (`navigator.language`, com `Accept-Language` como dica via cookie
+  `md_lang_hint`); **seletor manual PT/EN/ES** visível na home, login e área
+  logada. A escolha manual vence o automático e o padrão do host, e fica salva
+  em `localStorage` + cookie `md_lang`.
+- Regra única de marca (em `public/i18n.js` e espelhada em `regionOf()` no
+  servidor): **multipromoter.com / www.multipromoter.com = "Multi Promoter" +
+  en + USD + Stripe**; **multidivulgadora.com.br = "Multi Divulgadora" + pt +
+  BRL**. Idioma en fora do domínio dos EUA também mostra "Multi Promoter".
+  O domínio dos EUA ainda pode não resolver — a regra fica pronta para quando
+  o DNS apontar (apontar o A record para a VPS e emitir o certificado, como
+  foi feito para o .com.br).
+- Moeda: pt = BRL (preços atuais); en/es = USD com preços próprios
+  **provisórios, aguardando aprovação**: Iniciante US$ 12, Pro US$ 19,
+  Creators US$ 29, Empresarial US$ 59 por mês (anual −20%). Sem conversão
+  automática de câmbio. Mapa único: `PLAN_PRICES_USD` no servidor e em
+  `public/i18n.js` — mudar nos dois lugares.
+
+### Pagamentos: Stripe + OpenPix/Woovi (sem SDK, HTTPS nativo)
+
+- `POST /api/checkout/stripe` cria sessão de Checkout de assinatura (moeda da
+  região) e devolve a URL; `POST /api/checkout/openpix` cria cobrança Pix e
+  devolve QR/copia-e-cola. Ambos exigem sessão + CSRF e dono da conta.
+- **Sem chave no `.env`, respondem 503 honesto** ("pagamento não configurado —
+  nenhuma cobrança foi feita"). Nunca fingem cobrança.
+- **Só o webhook confirmado ativa o plano** — nunca o retorno do navegador
+  (que mostra só "confirmação pendente"):
+  - `POST /api/webhooks/stripe` — assinatura HMAC verificada com
+    `STRIPE_WEBHOOK_SECRET` e tolerância de 5 min.
+  - `POST /api/webhooks/openpix` — RSA-SHA256 (`x-webhook-signature`) com
+    `OPENPIX_WEBHOOK_PUBLIC_KEY` (esquema recomendado da Woovi) ou, legado,
+    HMAC-SHA1 (`x-openpix-signature`) com `OPENPIX_WEBHOOK_SECRET`.
+- Tabela `payments` (init.sql + `db/migrate-payments.sql` + garantia em
+  runtime), idempotente por `(provider, external_id)`.
+- Troca de plano (`POST /api/tenant/plan`): **com checkout configurado, plano
+  pago não é mais concedido de graça** (responde 402 `checkout_required`);
+  sem chaves, mantém o comportamento anterior declarado
+  (`checkout_connected:false`) para não quebrar a operação.
+- Front: botões de assinar na home e cartão "Assinatura" na área logada;
+  en/USD vai direto ao Stripe, pt/BRL oferece Pix (OpenPix) ou cartão (Stripe).
+
+### O que o Rodrigo precisa criar para ativar (checklist)
+
+1. **Stripe** (https://dashboard.stripe.com): criar a conta (empresa), pegar a
+   chave secreta (`sk_live_...`, ou `sk_test_...` para o primeiro teste) e
+   cadastrar o webhook `https://multidivulgadora.com.br/api/webhooks/stripe`
+   com os eventos `checkout.session.completed` e
+   `checkout.session.async_payment_succeeded`; copiar o segredo do webhook
+   (`whsec_...`).
+2. **OpenPix/Woovi** (https://app.woovi.com): criar a conta, pegar o AppID em
+   API/Plugins, cadastrar o webhook
+   `https://multidivulgadora.com.br/api/webhooks/openpix` com o evento
+   `OPENPIX:CHARGE_COMPLETED` e copiar a chave pública de verificação.
+3. No `.env` da VPS (nunca no Git): `STRIPE_SECRET_KEY`,
+   `STRIPE_WEBHOOK_SECRET`, `OPENPIX_APP_ID`, `OPENPIX_WEBHOOK_PUBLIC_KEY`
+   (e/ou `OPENPIX_WEBHOOK_SECRET`). Reiniciar o app.
+4. Aprovar (ou ajustar) os preços USD provisórios acima.
+5. Primeiro teste real: com chaves de teste do Stripe, assinar um plano logado
+   e conferir a linha `paid` em `payments` e o plano do tenant; no Pix, uma
+   cobrança de valor baixo e conferir o webhook liberando o plano.
+6. Quando o domínio dos EUA for apontado: DNS de multipromoter.com (+ www)
+   para a VPS, certificado HTTPS e, se quiser, `PUBLIC_BASE_URL` por domínio.

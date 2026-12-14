@@ -166,7 +166,7 @@ footer b{color:#fff;display:block;margin-bottom:8px}footer a{display:block;text-
 <nav><div class="wrap">
   <a class="logo" href="#topo" aria-label="Multi Divulgadora, página inicial"></a>
   <div class="links"><a href="#para-quem">Para quem é</a><a href="#como-funciona">Como funciona</a><a href="#multipoderes">Multipoderes</a><a href="#link-pagamento">Link de pagamento IA</a><a href="#precos">Preços</a><a href="#faq">FAQ</a></div>
-  <div class="navbtns"><a class="btn pri" href="#precos">Assinar agora</a><a class="btn sec" href="#comecar">Entrar</a></div>
+  <div class="navbtns"><span data-lang-selector></span><a class="btn pri" href="#precos">Assinar agora</a><a class="btn sec" href="#comecar">Entrar</a></div>
 </div></nav>
 
 <header class="hero band" id="topo"><div class="wrap">
@@ -313,8 +313,8 @@ footer b{color:#fff;display:block;margin-bottom:8px}footer a{display:block;text-
   <div><a class="logo" href="#topo" aria-label="Multi Divulgadora, página inicial"></a><p style="margin-top:12px">Multi Divulgadora: automação de vendas e divulgação no WhatsApp, com inteligência artificial, para afiliados e lojistas.</p></div>
   <div><b>Recursos</b><a href="#para-quem">Para quem é</a><a href="#como-funciona">Como funciona</a><a href="#multipoderes">Multipoderes</a><a href="#link-pagamento">Link de pagamento IA</a><a href="#precos">Preços</a></div>
   <div><b>Contato</b><a id="fwa" href="#">WhatsApp</a><span>Seg a sex, 9h às 18h</span></div>
-  <div><b>Legal</b><a href="#">Política de privacidade</a><a href="#">Termos de uso</a></div>
-</div><div class="wrap copy">© <span id="yr"></span> Multihub · CNPJ <span style="white-space:nowrap">24.865.916/0001-72</span>. Todos os direitos reservados.</div></footer>
+  <div><b>Legal</b><a href="/privacidade.html">Política de privacidade</a><a href="/termos.html">Termos de uso</a></div>
+</div><div class="wrap copy">© <span id="yr"></span> Multi Tecnologia Ltda · CNPJ <span style="white-space:nowrap">32.786.891/0001-40</span>. Todos os direitos reservados.</div></footer>
 
 <a class="wa" id="wab" href="#" aria-label="Falar no WhatsApp"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 00-8.6 15.1L2 22l5-1.3A10 10 0 1012 2zm5.3 14.2c-.2.6-1.3 1.2-1.8 1.2-.5.1-1 .2-3.3-.7-2.8-1.1-4.5-3.9-4.7-4.1-.1-.2-1.1-1.5-1.1-2.9s.7-2.1 1-2.3c.2-.3.5-.3.7-.3h.5c.2 0 .4 0 .6.5l.8 2c.1.2.1.4 0 .5l-.3.5-.4.4c-.1.1-.3.3-.1.6.2.3.7 1.2 1.6 2 1.1.9 2 1.2 2.3 1.4.3.1.4.1.6-.1l.8-1c.2-.3.4-.2.6-.1l1.9.9c.3.1.5.2.5.3.1.1.1.7-.2 1.2z"/></svg></a>
 
@@ -329,7 +329,7 @@ const CONFIG={
 /* ==================================== */
 const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const brl=v=>v.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+const brl=v=>window.MDI18N?MDI18N.formatMoney(v):v.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const wa=t=>`https://wa.me/${CONFIG.whatsapp}?text=${encodeURIComponent(t)}`;
 const I={
  lead:'<path d="M16 11a4 4 0 10-8 0 4 4 0 008 0zM4 21a8 8 0 0116 0"/>',
@@ -370,24 +370,29 @@ const plans=[
  {k:'emp',n:'Empresarial',p:300,g:'De 25 a 300 grupos',f:['Tudo do Creators','2 números conectados','Infraestrutura dedicada','Consultoria de configuração'],from:1,b:'Falar com consultor'}
 ];
 let per='m';
+if(window.MDI18N&&MDI18N.currency==='USD'){plans.forEach(p=>{p.p=MDI18N.PLAN_PRICES_USD[p.k]||0;});}
 const link=k=>CONFIG.checkout[k]||CONFIG.linkMasterPagamento;
 function renderPlans(){
+ const T=window.MDI18N?MDI18N.t.bind(MDI18N):(k=>k);
  $('#plans').innerHTML=plans.map(p=>{
   const v=per==='a'?p.p*.8:p.p;
-  const price=p.p?`${p.from?'<small>a partir de</small><br>':''}${brl(v)}<small>/mês</small>`:'R$ 0';
-  const href=p.k==='free'?'#comecar':(p.k==='emp'?wa('Olá! Quero saber do plano Empresarial da Multi Divulgadora.'):(link(p.k)||'#comecar'));
-  return `<div class="plan${p.hot?' hot':''}">${p.hot?'<span class="tag">Mais escolhido</span>':''}<h3>${p.n}</h3><div class="pz">${price}</div>${per==='a'&&p.p?`<small class="mut">cobrado anualmente: ${brl(v*12)}</small>`:''}<div class="gr">${p.g}</div><ul><li class="nw">Link de pagamento IA</li>${p.f.map(x=>`<li>${x}</li>`).join('')}</ul><a class="btn ${p.hot?'pri':'grn'}" href="${esc(href)}" data-plan="${p.k}">${p.b||'Assinar agora'}</a></div>`}).join('');
+  const price=p.p?`${p.from?'<small>'+T('from')+'</small><br>':''}${brl(v)}<small>${T('perMonth')}</small>`:(window.MDI18N?MDI18N.formatMoney(0):'R$ 0');
+  const btn=p.k==='free'?T('startFree'):T('subscribe');
+  return `<div class="plan${p.hot?' hot':''}">${p.hot?'<span class="tag">'+T('mostChosen')+'</span>':''}<h3>${p.n}</h3><div class="pz">${price}</div>${per==='a'&&p.p?`<small class="mut">${T('billedAnnually')}: ${brl(v*12)}</small>`:''}<div class="gr">${p.g}</div><ul><li class="nw">Link de pagamento IA</li>${p.f.map(x=>`<li>${x}</li>`).join('')}</ul><button type="button" class="btn ${p.hot?'pri':'grn'}" data-checkout-plan="${p.k}">${btn}</button></div>`}).join('');
+ document.querySelectorAll('[data-checkout-plan]').forEach(b=>b.addEventListener('click',()=>{
+   if(window.MDCheckout)MDCheckout.subscribe(b.dataset.checkoutPlan,per==='a'?'annual':'monthly');
+ }));
 }
 /* Planos vindos do backend (GET /api/plans) — preços e limites são os mesmos da home.
    Se a API estiver fora, usa a lista local abaixo como fallback. */
 async function loadPlans(){
   try{
-    const r=await fetch('/api/plans?period='+per);
+    const r=await fetch('/api/plans?period='+(per==='a'?'annual':'monthly')+'&lang='+(window.MDI18N?MDI18N.lang:'pt'));
     if(!r.ok) throw new Error('api plans '+r.status);
     const d=await r.json();
     if(!d.plans||!d.plans.length) throw new Error('sem planos');
     const map=d.plans.map(p=>({k:p.id,n:p.name,p:p.price_monthly,
-      g:p.id==='emp'?'De 25 a 300 grupos':(p.groups_limit===1?'Envio para 1 grupo':'Envio para '+p.groups_limit+' grupos'),
+      g:p.id==='emp'?(window.MDI18N?MDI18N.t('groupsRange'):'De 25 a 300 grupos'):(p.groups_limit===1?(window.MDI18N?MDI18N.t('groupOne'):'Envio para 1 grupo'):(window.MDI18N?MDI18N.t('groupsUpTo',{n:p.groups_limit}):'Envio para '+p.groups_limit+' grupos')),
       f:p.features,hot:p.popular?1:0,from:p.from_price?1:0,
       b:p.id==='free'?'Começar grátis':(p.id==='emp'?'Falar com consultor':undefined)}));
     plans.length=0; map.forEach(x=>plans.push(x));
@@ -474,5 +479,7 @@ $('#fwa').textContent='WhatsApp +'+CONFIG.whatsapp.replace(/^(\d{2})(\d{2})(\d{5
 $('#yr').textContent=new Date().getFullYear();
 }
 </script>
+<script src="/i18n.js"></script>
+<script src="/checkout.js"></script>
 </body>
 </html>

@@ -30,6 +30,7 @@ input:focus{outline:3px solid #FFAD00;outline-offset:1px;border-color:#1E3A8A}
 </head>
 <body>
 <div class="card">
+<div style="text-align:right" data-lang-selector></div>
 <h1>Multi Divulgadora</h1>
 <p class="sub">Entre com e-mail e senha, ou crie sua conta grátis.</p>
 <div class="tabs" role="tablist">
@@ -89,5 +90,7 @@ $('form-login').addEventListener('submit',e=>{e.preventDefault();
 $('form-register').addEventListener('submit',e=>{e.preventDefault();
   submit('/api/auth/register',{name:$('rg-name').value.trim(),email:$('rg-email').value.trim(),whatsapp:$('rg-whatsapp').value.trim(),password:$('rg-password').value},e.target.querySelector('button'));});
 </script>
+<script src="/i18n.js"></script>
+<script src="/checkout.js"></script>
 </body>
 </html>
