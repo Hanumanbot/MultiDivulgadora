@@ -44,6 +44,9 @@ const WHATSAPP_PROVIDER_URL = (process.env.WHATSAPP_PROVIDER_URL || '').replace(
 const STRIPE_SECRET_KEY = process.env.STRIPE_SECRET_KEY || '';
 const STRIPE_WEBHOOK_SECRET = process.env.STRIPE_WEBHOOK_SECRET || '';
 const OPENPIX_APP_ID = process.env.OPENPIX_APP_ID || '';
+// Base da API Woovi: produção por padrão; sandbox usa
+// OPENPIX_API_BASE=https://api.woovi-sandbox.com no .env.
+const OPENPIX_API_BASE = (process.env.OPENPIX_API_BASE || 'https://api.woovi.com').replace(/\/$/, '');
 const OPENPIX_WEBHOOK_PUBLIC_KEY = process.env.OPENPIX_WEBHOOK_PUBLIC_KEY || '';
 const OPENPIX_WEBHOOK_SECRET = process.env.OPENPIX_WEBHOOK_SECRET || '';
 const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || '').replace(/\/$/, '');
@@ -1315,7 +1318,7 @@ async function handle(req, res) {
       // OpenPix/Woovi: cobrança Pix em BRL (anual = total do ano à vista).
       const amount = planAmountCents(plan, period, 'BRL');
       const correlationID = 'md-' + req.session.tenantId + '-' + crypto.randomUUID();
-      const r = await fetch('https://api.woovi.com/api/v1/charge', {
+      const r = await fetch(OPENPIX_API_BASE + '/api/v1/charge', {
         method: 'POST',
         headers: { Authorization: OPENPIX_APP_ID, 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1376,7 +1379,7 @@ async function handle(req, res) {
         [req.session.tenantId, correlationID, plan, period, amount]);
       const subId = ins.rows[0].id;
       const todaySP = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/Sao_Paulo', day: 'numeric' }).format(new Date()));
-      const r = await fetch('https://api.woovi.com/api/v1/subscriptions', {
+      const r = await fetch(OPENPIX_API_BASE + '/api/v1/subscriptions', {
         method: 'POST',
         headers: { Authorization: OPENPIX_APP_ID, 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1439,7 +1442,7 @@ async function handle(req, res) {
       const sub = r.rows[0];
       // Rota oficial: PUT /api/v1/subscriptions/{id}/cancel (id = globalID).
       const wooviId = sub.external_id || sub.correlation_id;
-      const resp = await fetch('https://api.woovi.com/api/v1/subscriptions/' + encodeURIComponent(wooviId) + '/cancel', {
+      const resp = await fetch(OPENPIX_API_BASE + '/api/v1/subscriptions/' + encodeURIComponent(wooviId) + '/cancel', {
         method: 'PUT',
         headers: { Authorization: OPENPIX_APP_ID, 'Content-Type': 'application/json' },
         body: JSON.stringify({}),
