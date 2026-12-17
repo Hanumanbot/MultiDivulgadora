@@ -747,6 +747,7 @@ async function qrImageDataUri(url) {
     return 'data:' + type + ';base64,' + buf.toString('base64');
   } catch (e) { return url; }
 }
+const syncingConnections = new Set();
 const AFFILIATE_MARKETPLACES = ['shopee', 'tiktok', 'mercado_livre', 'outro'];
 function validCommissionPct(v) {
   const n = typeof v === 'string' ? Number(v.replace(',', '.')) : Number(v);
@@ -1899,10 +1900,17 @@ async function handle(req, res) {
         if (!conn.instance_name) return send(res, 409, { error: 'Conecte o número pelo QR Code antes de sincronizar os grupos.' });
         const status = await refreshConnectionStatus(conn);
         if (status !== 'connected') return send(res, 409, { error: 'Número não conectado — escaneie o QR Code e tente de novo.' });
-        const data = await evolutionRequest('GET', '/group/fetchAllGroups/' + encodeURIComponent(conn.instance_name) + '?getParticipants=false', undefined, 30000);
-        const groups = Array.isArray(data) ? data : (data && Array.isArray(data.groups) ? data.groups : []);
+        // Buscar grupos pode demorar minutos na primeira vez: roda em
+        // segundo plano e responde já, senão o nginx corta em 502.
+        if (syncingConnections.has(conn.id)) return send(res, 202, { started: true, already: true });
+        syncingConnections.add(conn.id);
+        const tenantId = req.session.tenantId;
         const limit = req.session.is_admin ? Infinity : planOf(req.session.tenant.plan).groups_limit;
-        const existing = await query('SELECT id, group_jid FROM whatsapp_groups WHERE tenant_id=$1', [req.session.tenantId]);
+        (async () => {
+        try {
+        const data = await evolutionRequest('GET', '/group/fetchAllGroups/' + encodeURIComponent(conn.instance_name) + '?getParticipants=false', undefined, 300000);
+        const groups = Array.isArray(data) ? data : (data && Array.isArray(data.groups) ? data.groups : []);
+        const existing = await query('SELECT id, group_jid FROM whatsapp_groups WHERE tenant_id=$1', [tenantId]);
         const byJid = new Map(existing.rows.filter((g) => g.group_jid).map((g) => [g.group_jid, g.id]));
         let total = existing.rows.length; let imported = 0; let updated = 0; let skipped = 0;
         for (const g of groups) {
@@ -1912,18 +1920,24 @@ async function handle(req, res) {
           const members = Number.isInteger(g.size) ? g.size : (Array.isArray(g.participants) ? g.participants.length : 0);
           if (byJid.has(jid)) {
             await query('UPDATE whatsapp_groups SET name=$1, member_count=$2, connection_id=$3 WHERE id=$4 AND tenant_id=$5',
-              [name, members, conn.id, byJid.get(jid), req.session.tenantId]);
+              [name, members, conn.id, byJid.get(jid), tenantId]);
             updated++;
           } else if (total < limit) {
             const ins = await query('INSERT INTO whatsapp_groups (tenant_id, connection_id, name, group_jid, member_count) VALUES ($1,$2,$3,$4,$5) RETURNING id',
-              [req.session.tenantId, conn.id, name, jid, members]);
+              [tenantId, conn.id, name, jid, members]);
             byJid.set(jid, ins.rows[0].id);
             total++; imported++;
           } else skipped++;
         }
-        return send(res, 200, { imported, updated, skipped, total_found: groups.length, groups_limit: limit === Infinity ? null : limit });
+        console.log('[whatsapp] sync grupos conexão', conn.id, { imported, updated, skipped, total_found: groups.length });
+        } catch (e) {
+          console.error('[whatsapp] sync grupos falhou conexão', conn.id, e.status || '', e.message);
+        } finally { syncingConnections.delete(conn.id); }
+        })();
+        return send(res, 202, { started: true });
       }
     } catch (e) {
+      console.error('[whatsapp] ação falhou:', action, e.status || '', e.message);
       if (e.unreachable) return send(res, 502, { error: 'Evolution API inalcançável no momento — tente novamente em instantes.' });
       if (e.evolution) return send(res, 502, { error: e.message });
       return serverError(res, e);
@@ -2454,7 +2468,7 @@ async function runQueueWorker() {
 const server = http.createServer((req, res) => {
   handle(req, res).catch((e) => serverError(res, e));
 });
-server.timeout = 30000;
+server.timeout = 180000;
 server.headersTimeout = 10000;
 server.listen(PORT, HOST, () => {
   console.log(`Multi Divulgadora ouvindo em http://${HOST}:${PORT} (banco: ${pool ? 'configurado' : 'não configurado — /api/health e /api/plans funcionam sem ele'})`);
