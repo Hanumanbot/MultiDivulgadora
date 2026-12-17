@@ -1347,7 +1347,7 @@ async function handle(req, res) {
         body: JSON.stringify({
           correlationID,
           value: amount,
-          comment: 'Multi Divulgadora — plano ' + PLANS[plan].name + ' (' + (period === 'annual' ? 'anual' : 'mensal') + ')',
+          comment: 'Multi Divulgadora - plano ' + PLANS[plan].name + ' (' + (period === 'annual' ? 'anual' : 'mensal') + ')',
           expiresIn: 3600,
         }),
       });
