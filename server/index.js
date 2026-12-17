@@ -692,7 +692,7 @@ async function wooviPublicKeys() {
     const r = await fetch(OPENPIX_API_BASE + '/api/v1/webhook/public-keys');
     if (r.ok) {
       const data = await r.json();
-      const list = Array.isArray(data) ? data : (data.keys || data.publicKeys || []);
+      const list = Array.isArray(data) ? data : (data.public_keys || data.keys || data.publicKeys || []);
       const fetched = list.map((k) => (typeof k === 'string' ? k : k.key)).filter(Boolean);
       if (fetched.length) wooviPublicKeysCache = { keys: fetched, fetchedAt: Date.now() };
     }
