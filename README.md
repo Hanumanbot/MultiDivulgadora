@@ -296,3 +296,48 @@ MIT
    o ciclo em `payments` e testar o cancelamento.
 6. Quando o domínio dos EUA for apontado: DNS de multipromoter.com (+ www)
    para a VPS, certificado HTTPS e, se quiser, `PUBLIC_BASE_URL` por domínio.
+
+## IA de gerenciamento de grupos (posts, respostas e moderação)
+
+Seção **IA dos grupos** no painel. Tudo **desligado por padrão** e ligado
+grupo a grupo pelo lojista (`ai_posts_enabled`, `ai_replies_enabled`,
+`ai_moderation_enabled` em `whatsapp_groups`; migração
+`db/migrate-ai-groups.sql`, também garantida em runtime).
+
+- **BYOK**: usa a conexão de IA do cliente (`/api/ai/connection`, chave
+  AES-256-GCM, nunca devolvida). Sem IA conectada, posts usam o modelo
+  local declarado (`fallback:true`) e **nenhuma resposta automática é
+  enviada** — nada de resposta falsa. Respostas e posts consomem o
+  provedor do cliente (custo por uso dele).
+- **Posts**: escolher anúncio/produto + grupos com posts ligados gera uma
+  prévia editável por grupo (tom do nicho + instruções do lojista, link
+  quando houver). Só agenda na fila (`queue_items`) após confirmação.
+- **Respostas**: o webhook da Evolution recebe `MESSAGES_UPSERT` (junto de
+  `CONNECTION_UPDATE`). Só mensagem de grupo, não `fromMe`, grupo com
+  respostas ligadas, e só quando é pergunta ou menção ao número; a IA
+  classifica e responde com base no catálogo/anúncios (JSON
+  `should_reply`/`reply`, sem inventar preço/estoque). Limites: intervalo
+  mínimo entre respostas por grupo (padrão 5 min), teto diário por conexão
+  (padrão 100), delay humano aleatório de 8–25s antes de enviar
+  (`AI_REPLY_DELAY_MS` sobrescreve, útil em teste). Mídia sem texto é
+  ignorada; o próprio número nunca é respondido.
+- **Moderação**: link externo, palavra proibida configurada ou spam
+  repetido (3x a mesma mensagem em 10 min) gera evento conforme a ação do
+  grupo — `flag` (padrão seguro: só registra e mostra no painel), `delete`
+  (apaga para todos via Evolution) ou `remove` (remove o participante, só
+  se explicitamente escolhido, com confirmação forte na tela). Admin do
+  grupo e o próprio número nunca são moderados quando a informação está
+  disponível.
+- **Auditoria/privacidade**: ao ligar respostas/moderação, as mensagens
+  dos grupos passam a ser lidas e registradas em `group_messages` e
+  `moderation_events`, visíveis no painel com contadores do dia. Grupo
+  desligado nem é registrado. Avise os participantes conforme a sua
+  política de privacidade.
+- **Risco de ban**: automação de WhatsApp pode banir o número. Use número
+  dedicado, ligue grupo por grupo, mantenha intervalos/tetos e revise os
+  posts. Respostas automáticas aumentam o risco em relação a só postar.
+- Incertezas da Evolution v2.3.x (parse defensivo): formato exato do
+  payload `MESSAGES_UPSERT`, endpoint de apagar para todos
+  (`DELETE /chat/deleteMessageForEveryone/{instance}`) e de remover
+  participante (`POST /group/updateParticipant/{instance}`, com fallback
+  `PUT`) podem variar entre builds — confirmar no primeiro uso real.

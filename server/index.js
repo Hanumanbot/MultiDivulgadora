@@ -489,6 +489,59 @@ async function ensureWhatsappSchema() {
     ALTER TABLE whatsapp_connections DROP CONSTRAINT IF EXISTS whatsapp_connections_status_check;
     ALTER TABLE whatsapp_connections ADD CONSTRAINT whatsapp_connections_status_check
       CHECK (status IN ('disconnected','connecting','connected','error'));`);
+  await pool.query(`-- IA de gerenciamento de grupos (17/12/2026): tudo DESLIGADO por padrão.
+ALTER TABLE whatsapp_groups ADD COLUMN IF NOT EXISTS ai_posts_enabled BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE whatsapp_groups ADD COLUMN IF NOT EXISTS ai_replies_enabled BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE whatsapp_groups ADD COLUMN IF NOT EXISTS ai_moderation_enabled BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE whatsapp_groups ADD COLUMN IF NOT EXISTS ai_instructions TEXT;
+ALTER TABLE whatsapp_groups ADD COLUMN IF NOT EXISTS ai_forbidden_words TEXT;
+ALTER TABLE whatsapp_groups ADD COLUMN IF NOT EXISTS ai_moderation_action TEXT NOT NULL DEFAULT 'flag';
+ALTER TABLE whatsapp_groups ADD COLUMN IF NOT EXISTS ai_reply_cooldown_minutes INTEGER NOT NULL DEFAULT 5;
+ALTER TABLE whatsapp_connections ADD COLUMN IF NOT EXISTS ai_daily_reply_limit INTEGER NOT NULL DEFAULT 100;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='whatsapp_groups_ai_moderation_action_check') THEN
+    ALTER TABLE whatsapp_groups ADD CONSTRAINT whatsapp_groups_ai_moderation_action_check
+      CHECK (ai_moderation_action IN ('flag','delete','remove'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='whatsapp_groups_ai_reply_cooldown_check') THEN
+    ALTER TABLE whatsapp_groups ADD CONSTRAINT whatsapp_groups_ai_reply_cooldown_check
+      CHECK (ai_reply_cooldown_minutes BETWEEN 1 AND 1440);
+  END IF;
+END $$;
+CREATE TABLE IF NOT EXISTS group_messages (
+  id SERIAL PRIMARY KEY,
+  tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  connection_id INTEGER REFERENCES whatsapp_connections(id) ON DELETE SET NULL,
+  group_id INTEGER REFERENCES whatsapp_groups(id) ON DELETE SET NULL,
+  group_jid TEXT NOT NULL,
+  participant_jid TEXT,
+  participant_name TEXT,
+  wa_message_id TEXT,
+  direction TEXT NOT NULL DEFAULT 'in' CHECK (direction IN ('in','out')),
+  body TEXT,
+  status TEXT NOT NULL DEFAULT 'received',
+  reply_to_id INTEGER REFERENCES group_messages(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_group_messages_wa
+  ON group_messages(group_id, wa_message_id, direction)
+  WHERE wa_message_id IS NOT NULL AND wa_message_id <> '';
+CREATE INDEX IF NOT EXISTS idx_group_messages_tenant ON group_messages(tenant_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_group_messages_group ON group_messages(group_id, direction, created_at DESC);
+CREATE TABLE IF NOT EXISTS moderation_events (
+  id SERIAL PRIMARY KEY,
+  tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  connection_id INTEGER REFERENCES whatsapp_connections(id) ON DELETE SET NULL,
+  group_id INTEGER REFERENCES whatsapp_groups(id) ON DELETE SET NULL,
+  group_message_id INTEGER REFERENCES group_messages(id) ON DELETE SET NULL,
+  participant_jid TEXT,
+  reason TEXT NOT NULL,
+  action TEXT NOT NULL CHECK (action IN ('flag','delete','remove','skipped_admin','failed')),
+  detail TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_moderation_events_tenant ON moderation_events(tenant_id, created_at DESC);
+`);
   whatsappSchemaReady = true;
   return true;
 }
@@ -554,7 +607,7 @@ async function setEvolutionWebhook(instanceName) {
     await evolutionRequest('POST', '/webhook/set/' + encodeURIComponent(instanceName), {
       webhook: {
         enabled: true, url: evolutionWebhookUrl(), webhookByEvents: false, webhookBase64: false,
-        events: ['CONNECTION_UPDATE'], headers: { 'x-md-webhook-secret': EVOLUTION_WEBHOOK_SECRET },
+        events: ['CONNECTION_UPDATE', 'MESSAGES_UPSERT'], headers: { 'x-md-webhook-secret': EVOLUTION_WEBHOOK_SECRET },
       },
     });
   } catch (e) { console.warn('[whatsapp] webhook não configurado para', instanceName, '-', e.message); }
@@ -876,6 +929,208 @@ function templatePost(kind, v) {
   return `Oi, pessoal! 💚\n\nSeparei algo especial pra vocês: *${v.produto}* por *${price}*${v.parcelas ? ' ' + v.parcelas : ''}.\n\nÉ só tocar no link para garantir 👇${linkLine}`;
 }
 const PROMPT_BY_KIND = { affiliate: 'post_afiliado', shop: 'post_lojista', payment: 'mensagem_pagamento' };
+
+
+// ---------- IA de grupos: posts, respostas e moderação ----------
+// Tudo desligado por padrão (flags por grupo). BYOK: sem IA do cliente,
+// posts usam o modelo local declarado e respostas NÃO são enviadas.
+async function tenantAi(tenantId) {
+  const r = await query('SELECT provider, model, base_url, api_key_encrypted, api_key_iv, api_key_tag FROM ai_connections WHERE tenant_id=$1', [tenantId]);
+  if (!r.rows.length || !r.rows[0].api_key_encrypted) return null;
+  try {
+    return { conn: r.rows[0], apiKey: decryptSecret(r.rows[0].api_key_encrypted, r.rows[0].api_key_iv, r.rows[0].api_key_tag) };
+  } catch (e) { return null; }
+}
+async function catalogContext(tenantId) {
+  const parts = [];
+  try {
+    const pr = await query('SELECT name, description, price_cents FROM products WHERE tenant_id=$1 AND active=true ORDER BY created_at DESC LIMIT 15', [tenantId]);
+    for (const x of pr.rows) parts.push('- ' + x.name + ' | R$ ' + (x.price_cents / 100).toFixed(2).replace('.', ',') + (x.description ? ' | ' + String(x.description).slice(0, 160) : ''));
+  } catch (e) { /* catálogo opcional */ }
+  try {
+    const ad = await query('SELECT title, description, price_cents, product_url FROM ad_catalog WHERE tenant_id=$1 AND active=true ORDER BY created_at DESC LIMIT 15', [tenantId]);
+    for (const x of ad.rows) parts.push('- ' + x.title + ' | R$ ' + (x.price_cents / 100).toFixed(2).replace('.', ',') + (x.product_url ? ' | ' + x.product_url : '') + (x.description ? ' | ' + String(x.description).slice(0, 160) : ''));
+  } catch (e) { /* idem */ }
+  return parts.join('\n');
+}
+const AI_GROUP_COLS = 'id, connection_id, name, group_jid, niche, member_count, ai_posts_enabled, ai_replies_enabled, ai_moderation_enabled, ai_instructions, ai_forbidden_words, ai_moderation_action, ai_reply_cooldown_minutes';
+function forbiddenWords(group) {
+  return String(group.ai_forbidden_words || '').split(/[,\n;]+/).map((w) => w.trim().toLowerCase()).filter(Boolean).slice(0, 100);
+}
+function moderationReason(group, text) {
+  const low = ' ' + String(text || '').toLowerCase() + ' ';
+  for (const w of forbiddenWords(group)) if (low.includes(w)) return 'palavra proibida: ' + w;
+  if (/(https?:\/\/|www\.|chat\.whatsapp\.com|wa\.me\/|t\.me\/|bit\.ly\/)/i.test(text)) return 'link externo';
+  return null;
+}
+function looksLikeQuestion(text) {
+  const t = String(text || '').trim().toLowerCase();
+  if (!t) return false;
+  if (t.includes('?')) return true;
+  return /^(quanto|qual|quais|como|onde|quando|quem|tem |vocês|voce|vc |preço|preco|valor|entrega|frete|estoque|dispon)/.test(t)
+    || /\b(quanto custa|qual o preço|qual o preco|tem estoque|faz entrega|aceita pix|como compro|onde compro)\b/.test(t);
+}
+function extractEvolutionMessages(body) {
+  const data = body && body.data !== undefined ? body.data : body;
+  const list = Array.isArray(data) ? data : (data && Array.isArray(data.messages) ? data.messages : [data]);
+  const out = [];
+  for (const m of list) {
+    if (!m || typeof m !== 'object') continue;
+    const key = m.key || {};
+    const msg = m.message || {};
+    const ext = msg.extendedTextMessage || {};
+    const ctx = ext.contextInfo || msg.contextInfo || {};
+    const text = msg.conversation || ext.text || (msg.imageMessage && msg.imageMessage.caption)
+      || (msg.videoMessage && msg.videoMessage.caption) || (msg.documentMessage && msg.documentMessage.caption) || '';
+    out.push({
+      remoteJid: String(key.remoteJid || m.remoteJid || ''),
+      participant: String(key.participant || m.participant || ''),
+      fromMe: !!(key.fromMe || m.fromMe),
+      id: String(key.id || m.id || ''),
+      text: String(text || '').slice(0, 4000),
+      pushName: String(m.pushName || '').slice(0, 120),
+      mentioned: Array.isArray(ctx.mentionedJid) ? ctx.mentionedJid.map(String) : [],
+    });
+  }
+  return out;
+}
+async function isGroupAdmin(instanceName, groupJid, participant) {
+  // Melhor esforço: formato de participantes varia entre builds 2.x.
+  // Sem confirmação, retorna false (a ação configurada segue).
+  try {
+    const data = await evolutionRequest('GET', '/group/participants/' + encodeURIComponent(instanceName)
+      + '?groupJid=' + encodeURIComponent(groupJid), undefined, 10000);
+    const list = Array.isArray(data) ? data : (data && (data.participants || data.response) || []);
+    const who = String(participant).split('@')[0];
+    for (const p of (Array.isArray(list) ? list : [])) {
+      const jid = String(p.id || p.jid || p.participant || '');
+      if (jid.split('@')[0] === who && (p.admin || p.isAdmin || p.role === 'admin' || p.role === 'superadmin')) return true;
+    }
+  } catch (e) { /* sem informação de admin */ }
+  return false;
+}
+async function moderateMessage(conn, group, msg, messageRowId, reason) {
+  let action = group.ai_moderation_action || 'flag';
+  let detail = '';
+  const own = digits(conn.phone || '');
+  if (own && msg.participant.split('@')[0].endsWith(own)) action = 'skipped_admin';
+  else if (action !== 'flag' && await isGroupAdmin(conn.instance_name, msg.remoteJid, msg.participant)) {
+    action = 'skipped_admin'; detail = 'participante é admin do grupo';
+  } else if (action === 'delete') {
+    try {
+      await evolutionRequest('DELETE', '/chat/deleteMessageForEveryone/' + encodeURIComponent(conn.instance_name),
+        { id: msg.id, remoteJid: msg.remoteJid, fromMe: false, participant: msg.participant });
+    } catch (e) { detail = e.message; action = 'failed'; }
+  } else if (action === 'remove') {
+    const body = { groupJid: msg.remoteJid, action: 'remove', participants: [msg.participant] };
+    try {
+      await evolutionRequest('POST', '/group/updateParticipant/' + encodeURIComponent(conn.instance_name), body);
+    } catch (e) {
+      if (e.status === 404 || e.status === 405) {
+        try { await evolutionRequest('PUT', '/group/updateParticipant/' + encodeURIComponent(conn.instance_name), body); }
+        catch (e2) { detail = e2.message; action = 'failed'; }
+      } else { detail = e.message; action = 'failed'; }
+    }
+  }
+  await query('INSERT INTO moderation_events (tenant_id, connection_id, group_id, group_message_id, participant_jid, reason, action, detail) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+    [conn.tenant_id, conn.id, group.id, messageRowId, msg.participant, reason, action, detail || null]);
+  return action;
+}
+async function processGroupMessage(instanceName, msg) {
+  if (!msg.remoteJid.endsWith('@g.us') || msg.fromMe || !msg.text.trim()) return;
+  await ensureWhatsappSchema();
+  const cr = await query('SELECT * FROM whatsapp_connections WHERE instance_name=$1', [instanceName]);
+  if (!cr.rows.length) return;
+  const conn = cr.rows[0];
+  const gr = await query('SELECT ' + AI_GROUP_COLS + ' FROM whatsapp_groups WHERE tenant_id=$1 AND group_jid=$2', [conn.tenant_id, msg.remoteJid]);
+  if (!gr.rows.length) return;
+  const group = gr.rows[0];
+  if (!group.ai_replies_enabled && !group.ai_moderation_enabled) return; // desligado: nem registra
+  const ins = await query(
+    'INSERT INTO group_messages (tenant_id, connection_id, group_id, group_jid, participant_jid, participant_name, wa_message_id, direction, body, status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING RETURNING id',
+    [conn.tenant_id, conn.id, group.id, msg.remoteJid, msg.participant, msg.pushName || null, msg.id || null, 'in', msg.text, 'received']);
+  if (!ins.rows.length) return; // duplicado (webhook repetido)
+  const messageRowId = ins.rows[0].id;
+
+  // Moderação primeiro.
+  if (group.ai_moderation_enabled) {
+    let reason = moderationReason(group, msg.text);
+    if (!reason) {
+      const rep = await query(
+        "SELECT count(*)::int AS n FROM group_messages WHERE group_id=$1 AND participant_jid=$2 AND direction='in' AND body=$3 AND created_at > now() - interval '10 minutes'",
+        [group.id, msg.participant, msg.text]);
+      if (rep.rows[0].n >= 3) reason = 'spam repetido';
+    }
+    if (reason) {
+      const action = await moderateMessage(conn, group, msg, messageRowId, reason);
+      await query('UPDATE group_messages SET status=$1 WHERE id=$2', ['moderated_' + action, messageRowId]);
+      return;
+    }
+  }
+
+  // Respostas: só pergunta ou menção, com limites e IA do cliente.
+  if (!group.ai_replies_enabled) return;
+  const own = digits(conn.phone || '');
+  const mentioned = msg.mentioned.some((j) => own && j.split('@')[0].endsWith(own))
+    || (own && msg.text.includes(own));
+  if (!mentioned && !looksLikeQuestion(msg.text)) {
+    await query("UPDATE group_messages SET status='ignored' WHERE id=$1", [messageRowId]);
+    return;
+  }
+  const cooldown = Math.max(1, Number(group.ai_reply_cooldown_minutes) || 5);
+  const last = await query(
+    "SELECT created_at FROM group_messages WHERE group_id=$1 AND direction='out' ORDER BY created_at DESC LIMIT 1", [group.id]);
+  if (last.rows.length && Date.now() - new Date(last.rows[0].created_at).getTime() < cooldown * 60000) {
+    await query("UPDATE group_messages SET status='cooldown' WHERE id=$1", [messageRowId]);
+    return;
+  }
+  const dailyLimit = Math.max(0, Number(conn.ai_daily_reply_limit ?? 100));
+  const today = await query(
+    "SELECT count(*)::int AS n FROM group_messages WHERE connection_id=$1 AND direction='out' AND created_at >= date_trunc('day', now())", [conn.id]);
+  if (today.rows[0].n >= dailyLimit) {
+    await query("UPDATE group_messages SET status='daily_limit' WHERE id=$1", [messageRowId]);
+    return;
+  }
+  const ai = await tenantAi(conn.tenant_id);
+  if (!ai) {
+    await query("UPDATE group_messages SET status='no_ai' WHERE id=$1", [messageRowId]);
+    return; // sem IA configurada, nenhuma resposta falsa
+  }
+  const tenant = await query('SELECT name FROM tenants WHERE id=$1', [conn.tenant_id]);
+  const catalog = await catalogContext(conn.tenant_id);
+  const system = 'Você atende clientes no grupo de WhatsApp da loja "' + (tenant.rows[0] ? tenant.rows[0].name : '')
+    + '" (grupo: ' + group.name + (group.niche ? ', nicho: ' + group.niche : '') + '). '
+    + 'Responda SOMENTE com JSON válido: {"should_reply": true/false, "reply": "texto curto e cordial em português"}. '
+    + 'should_reply=false se a mensagem não for pergunta sobre produtos, preços, entrega ou a loja, ou se você não souber responder com os dados abaixo. '
+    + 'Nunca invente preço, estoque ou prazo fora do catálogo. Sem promessas. Máximo de 3 frases.'
+    + (group.ai_instructions ? ' Instruções do lojista: ' + String(group.ai_instructions).slice(0, 1000) : '');
+  let parsed = null;
+  try {
+    const out = await callAiProvider(ai.conn, ai.apiKey, system,
+      'Catálogo:\n' + (catalog || '(vazio)') + '\n\nMensagem de ' + (msg.pushName || 'participante') + ': ' + msg.text, 30000);
+    const m = out.match(/\{[\s\S]*\}/);
+    parsed = m ? JSON.parse(m[0]) : null;
+  } catch (e) {
+    console.error('[ia-grupos] falha na IA do cliente:', e.message);
+    await query("UPDATE group_messages SET status='ai_error' WHERE id=$1", [messageRowId]);
+    return;
+  }
+  if (!parsed || !parsed.should_reply || !String(parsed.reply || '').trim()) {
+    await query("UPDATE group_messages SET status='ignored' WHERE id=$1", [messageRowId]);
+    return;
+  }
+  const reply = String(parsed.reply).trim().slice(0, 1500);
+  const delayMs = process.env.AI_REPLY_DELAY_MS !== undefined
+    ? Number(process.env.AI_REPLY_DELAY_MS) || 0
+    : 8000 + Math.floor(Math.random() * 17000); // delay humano 8–25s
+  if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
+  await evolutionRequest('POST', '/message/sendText/' + encodeURIComponent(conn.instance_name),
+    { number: msg.remoteJid, text: reply });
+  await query(
+    'INSERT INTO group_messages (tenant_id, connection_id, group_id, group_jid, participant_jid, direction, body, status, reply_to_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)',
+    [conn.tenant_id, conn.id, group.id, msg.remoteJid, msg.participant, 'out', reply, 'sent', messageRowId]);
+  await query("UPDATE group_messages SET status='replied' WHERE id=$1", [messageRowId]);
+}
 
 async function handle(req, res) {
   const url = new URL(req.url, 'http://localhost');
@@ -1200,6 +1455,15 @@ async function handle(req, res) {
       const body = await readJson(req, 256 * 1024);
       const event = String(body.event || '').toUpperCase().replace('.', '_');
       const instanceName = String(body.instance || (body.data && body.data.instance) || '');
+      if ((event === 'MESSAGES_UPSERT') && instanceName) {
+        const msgs = extractEvolutionMessages(body);
+        // Responde já ao webhook; IA/delay rodam em segundo plano.
+        setImmediate(() => {
+          for (const m of msgs) {
+            processGroupMessage(instanceName, m).catch((e) => console.error('[ia-grupos] erro:', e.message));
+          }
+        });
+      }
       if (event === 'CONNECTION_UPDATE' && instanceName) {
         const status = mapEvolutionState(body.data || body);
         if (status) {
@@ -2123,6 +2387,174 @@ async function handle(req, res) {
     try {
       const r = await query('SELECT id, seller_user_id, product_name, amount_cents, method, installments, type, tone, manual_url, status, provider, zoop_ref, zoop_url, ref_code, created_at FROM payment_links WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 100', [req.session.tenantId]);
       return send(res, 200, r.rows);
+    } catch (e) { return serverError(res, e); }
+  }
+
+  // --- IA de grupos: configuração, posts, atividade ---
+  if (p === '/api/ai/groups' && method === 'GET') {
+    if (!requireDb(res)) return;
+    try {
+      await ensureWhatsappSchema();
+      const groups = await query('SELECT ' + AI_GROUP_COLS + ' FROM whatsapp_groups WHERE tenant_id=$1 ORDER BY name', [req.session.tenantId]);
+      const conns = await query('SELECT id, label, phone, status, ai_daily_reply_limit FROM whatsapp_connections WHERE tenant_id=$1 ORDER BY id', [req.session.tenantId]);
+      const counters = await query(
+        "SELECT (SELECT count(*)::int FROM group_messages WHERE tenant_id=$1 AND direction='out' AND created_at >= date_trunc('day', now())) AS replies_today,"
+        + " (SELECT count(*)::int FROM group_messages WHERE tenant_id=$1 AND direction='in' AND created_at >= date_trunc('day', now())) AS messages_today,"
+        + " (SELECT count(*)::int FROM moderation_events WHERE tenant_id=$1 AND created_at >= date_trunc('day', now())) AS moderations_today",
+        [req.session.tenantId]);
+      const ai = await tenantAi(req.session.tenantId);
+      return send(res, 200, { groups: groups.rows, connections: conns.rows, counters: counters.rows[0], ai_configured: !!ai });
+    } catch (e) { return serverError(res, e); }
+  }
+  const aiGroupMatch = p.match(/^\/api\/ai\/groups\/(\d+)$/);
+  if (aiGroupMatch && (method === 'PUT' || method === 'PATCH')) {
+    if (!requireDb(res)) return;
+    if (req.session.role !== 'owner' && !req.session.is_admin) return send(res, 403, { error: 'Só o dono da conta pode configurar a IA dos grupos' });
+    try {
+      await ensureWhatsappSchema();
+      const body = await readJson(req);
+      const action = body.ai_moderation_action === undefined ? undefined : String(body.ai_moderation_action);
+      if (action !== undefined && !['flag', 'delete', 'remove'].includes(action)) {
+        return send(res, 400, { error: 'Ação de moderação inválida (flag, delete ou remove)' });
+      }
+      const cooldown = body.ai_reply_cooldown_minutes === undefined ? undefined : Number(body.ai_reply_cooldown_minutes);
+      if (cooldown !== undefined && (!Number.isInteger(cooldown) || cooldown < 1 || cooldown > 1440)) {
+        return send(res, 400, { error: 'Intervalo entre respostas inválido (1 a 1440 minutos)' });
+      }
+      const cur = await query('SELECT ' + AI_GROUP_COLS + ' FROM whatsapp_groups WHERE id=$1 AND tenant_id=$2', [aiGroupMatch[1], req.session.tenantId]);
+      if (!cur.rows.length) return send(res, 404, { error: 'Grupo não encontrado' });
+      const g = cur.rows[0];
+      const pick = (key, fallback) => (body[key] === undefined ? fallback : body[key]);
+      const r = await query(
+        'UPDATE whatsapp_groups SET ai_posts_enabled=$1, ai_replies_enabled=$2, ai_moderation_enabled=$3, ai_instructions=$4, ai_forbidden_words=$5, ai_moderation_action=$6, ai_reply_cooldown_minutes=$7 WHERE id=$8 AND tenant_id=$9 RETURNING ' + AI_GROUP_COLS,
+        [!!pick('ai_posts_enabled', g.ai_posts_enabled), !!pick('ai_replies_enabled', g.ai_replies_enabled),
+         !!pick('ai_moderation_enabled', g.ai_moderation_enabled),
+         body.ai_instructions === undefined ? g.ai_instructions : String(body.ai_instructions || '').slice(0, 2000) || null,
+         body.ai_forbidden_words === undefined ? g.ai_forbidden_words : String(body.ai_forbidden_words || '').slice(0, 2000) || null,
+         action === undefined ? g.ai_moderation_action : action,
+         cooldown === undefined ? g.ai_reply_cooldown_minutes : cooldown,
+         aiGroupMatch[1], req.session.tenantId]);
+      // Garante webhook com MESSAGES_UPSERT na conexão do grupo.
+      if (r.rows[0].connection_id && (r.rows[0].ai_replies_enabled || r.rows[0].ai_moderation_enabled)) {
+        const c = await query('SELECT instance_name FROM whatsapp_connections WHERE id=$1 AND tenant_id=$2', [r.rows[0].connection_id, req.session.tenantId]);
+        if (c.rows.length && c.rows[0].instance_name && evolutionConfigured()) {
+          setEvolutionWebhook(c.rows[0].instance_name).catch(() => {});
+        }
+      }
+      return send(res, 200, r.rows[0]);
+    } catch (e) { return serverError(res, e); }
+  }
+  const aiConnMatch = p.match(/^\/api\/ai\/connections\/(\d+)$/);
+  if (aiConnMatch && (method === 'PUT' || method === 'PATCH')) {
+    if (!requireDb(res)) return;
+    if (req.session.role !== 'owner' && !req.session.is_admin) return send(res, 403, { error: 'Só o dono da conta pode configurar a IA' });
+    try {
+      await ensureWhatsappSchema();
+      const body = await readJson(req);
+      const limit = Number(body.ai_daily_reply_limit);
+      if (!Number.isInteger(limit) || limit < 0 || limit > 10000) return send(res, 400, { error: 'Teto diário inválido (0 a 10000)' });
+      const r = await query('UPDATE whatsapp_connections SET ai_daily_reply_limit=$1 WHERE id=$2 AND tenant_id=$3 RETURNING id, ai_daily_reply_limit',
+        [limit, aiConnMatch[1], req.session.tenantId]);
+      if (!r.rows.length) return send(res, 404, { error: 'Conexão não encontrada' });
+      return send(res, 200, r.rows[0]);
+    } catch (e) { return serverError(res, e); }
+  }
+  if (p === '/api/ai/posts/preview' && method === 'POST') {
+    if (!requireDb(res)) return;
+    try {
+      await ensureWhatsappSchema();
+      const body = await readJson(req);
+      const groupIds = Array.isArray(body.group_ids) ? body.group_ids.filter(isInt).slice(0, 50) : [];
+      if (!groupIds.length) return send(res, 400, { error: 'Escolha ao menos um grupo' });
+      let item = null;
+      if (body.source_type === 'ad' && isInt(body.source_id)) {
+        const r = await query('SELECT title AS name, description, price_cents, product_url AS link FROM ad_catalog WHERE id=$1 AND tenant_id=$2', [body.source_id, req.session.tenantId]);
+        if (r.rows.length) item = r.rows[0];
+      } else if (body.source_type === 'product' && isInt(body.source_id)) {
+        const r = await query('SELECT name, description, price_cents, NULL AS link FROM products WHERE id=$1 AND tenant_id=$2', [body.source_id, req.session.tenantId]);
+        if (r.rows.length) item = r.rows[0];
+      }
+      if (!item && typeof body.product_name === 'string' && body.product_name.trim()) {
+        item = { name: body.product_name.trim(), description: body.description || '', price_cents: Number.isInteger(body.amount_cents) ? body.amount_cents : 0, link: body.link_url || null };
+      }
+      if (!item) return send(res, 400, { error: 'Escolha um anúncio/produto válido' });
+      const link = (typeof body.link_url === 'string' && body.link_url.trim()) ? body.link_url.trim() : (item.link || '');
+      if (link && !isHttpUrl(link)) return send(res, 400, { error: 'URL do link inválida' });
+      const groups = await query('SELECT ' + AI_GROUP_COLS + ' FROM whatsapp_groups WHERE tenant_id=$1 AND id = ANY($2::int[])', [req.session.tenantId, groupIds]);
+      if (groups.rows.length !== groupIds.length) return send(res, 400, { error: 'Algum grupo não foi encontrado nesta conta' });
+      const disabled = groups.rows.filter((g) => !g.ai_posts_enabled);
+      if (disabled.length) return send(res, 409, { error: 'Posts com IA desligados nestes grupos: ' + disabled.map((g) => g.name).join(', ') + '. Ligue na configuração do grupo.' });
+      const priceStr = 'R$ ' + (item.price_cents / 100).toFixed(2).replace('.', ',');
+      const ai = await tenantAi(req.session.tenantId);
+      const drafts = [];
+      for (const g of groups.rows) {
+        let content = null;
+        if (ai) {
+          try {
+            content = await callAiProvider(ai.conn, ai.apiKey,
+              'Você escreve posts curtos de oferta para grupo de WhatsApp, em português brasileiro. Use SOMENTE os dados fornecidos; não invente preço, desconto, estoque ou prazo. Inclua o link exatamente como fornecido, se houver. Adapte ao nicho do grupo.'
+              + (g.ai_instructions ? ' Instruções do lojista: ' + String(g.ai_instructions).slice(0, 1000) : ''),
+              'Grupo: ' + g.name + '\nNicho: ' + (g.niche || '') + '\nProduto: ' + item.name + '\nPreço: ' + priceStr
+              + '\nDescrição: ' + String(item.description || '').slice(0, 500) + '\nLink: ' + link, 30000);
+          } catch (e) {
+            return send(res, 502, { error: 'Falha ao chamar a IA do cliente — confira a conexão de IA e tente novamente' });
+          }
+        } else {
+          content = templatePost('shop', { produto: item.name, preco: priceStr, link, tom: 'friendly', parcelas: '' });
+        }
+        drafts.push({ group_id: g.id, group_name: g.name, content, link_url: link || null });
+      }
+      return send(res, 200, {
+        drafts, ai: !!ai, fallback: !ai,
+        note: ai ? undefined : 'Sem conexão de IA configurada — textos do modelo local (não é IA). Conecte sua IA na seção IA para gerar de verdade.',
+      });
+    } catch (e) { return serverError(res, e); }
+  }
+  if (p === '/api/ai/posts/schedule' && method === 'POST') {
+    if (!requireDb(res)) return;
+    try {
+      await ensureWhatsappSchema();
+      const body = await readJson(req);
+      const items = Array.isArray(body.items) ? body.items.slice(0, 50) : [];
+      if (!items.length) return send(res, 400, { error: 'Nada para agendar' });
+      const interval = body.interval_minutes === undefined ? 5 : Number(body.interval_minutes);
+      if (!Number.isInteger(interval) || interval < 1 || interval > 30) return send(res, 400, { error: 'Intervalo inválido (1 a 30 minutos)' });
+      const created = [];
+      for (const it of items) {
+        const content = typeof it.content === 'string' ? it.content.trim() : '';
+        if (!isInt(it.group_id) || content.length < 1 || content.length > 4000) {
+          return send(res, 400, { error: 'Item inválido: confira grupo e texto (1 a 4000 caracteres)' });
+        }
+        if (it.link_url && !isHttpUrl(it.link_url)) return send(res, 400, { error: 'URL do link inválida' });
+        const g = await query('SELECT id, ai_posts_enabled FROM whatsapp_groups WHERE id=$1 AND tenant_id=$2', [it.group_id, req.session.tenantId]);
+        if (!g.rows.length) return send(res, 400, { error: 'Grupo não encontrado nesta conta' });
+        if (!g.rows[0].ai_posts_enabled) return send(res, 409, { error: 'Posts com IA desligados neste grupo' });
+        let scheduled = new Date();
+        if (it.scheduled_at) { const d = new Date(it.scheduled_at); if (!Number.isNaN(d.getTime())) scheduled = d; }
+        const r = await query('INSERT INTO queue_items (tenant_id, group_id, content, link_url, scheduled_at, interval_minutes, priority) VALUES ($1,$2,$3,$4,$5,$6,0) RETURNING id, group_id, scheduled_at, status',
+          [req.session.tenantId, it.group_id, content, it.link_url || null, scheduled, interval]);
+        created.push(r.rows[0]);
+      }
+      return send(res, 201, { scheduled: created });
+    } catch (e) { return serverError(res, e); }
+  }
+  if (p === '/api/ai/activity' && method === 'GET') {
+    if (!requireDb(res)) return;
+    try {
+      await ensureWhatsappSchema();
+      const messages = await query(
+        'SELECT m.id, m.group_id, g.name AS group_name, m.participant_name, m.participant_jid, m.direction, m.body, m.status, m.created_at'
+        + ' FROM group_messages m LEFT JOIN whatsapp_groups g ON g.id=m.group_id WHERE m.tenant_id=$1 ORDER BY m.created_at DESC LIMIT 100',
+        [req.session.tenantId]);
+      const moderations = await query(
+        'SELECT e.id, e.group_id, g.name AS group_name, e.participant_jid, e.reason, e.action, e.detail, e.created_at'
+        + ' FROM moderation_events e LEFT JOIN whatsapp_groups g ON g.id=e.group_id WHERE e.tenant_id=$1 ORDER BY e.created_at DESC LIMIT 100',
+        [req.session.tenantId]);
+      const counters = await query(
+        "SELECT (SELECT count(*)::int FROM group_messages WHERE tenant_id=$1 AND direction='out' AND created_at >= date_trunc('day', now())) AS replies_today,"
+        + " (SELECT count(*)::int FROM moderation_events WHERE tenant_id=$1 AND created_at >= date_trunc('day', now())) AS moderations_today",
+        [req.session.tenantId]);
+      return send(res, 200, { messages: messages.rows, moderations: moderations.rows, counters: counters.rows[0] });
     } catch (e) { return serverError(res, e); }
   }
 
