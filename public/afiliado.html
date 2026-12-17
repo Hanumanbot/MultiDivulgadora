@@ -38,6 +38,144 @@ footer a{color:#1E3A8A}
 <a class="btn" href="/login.html">Criar minha conta grátis</a>
 </div></section>
 <main>
+<div class="card" id="aff-area">
+<h2 id="aff-area-title">Área do afiliado</h2>
+<p class="mut" id="aff-area-sub">Entre para ver seu acumulado, suas vendas e seu mix de produtos.</p>
+<p class="msg" id="aff-msg" role="alert" style="display:none;margin-top:14px;padding:12px;border-radius:10px;background:#fdecec;color:#8a1f1f"></p>
+
+<form id="aff-invite-form" hidden>
+<p class="mut" id="aff-invite-info"></p>
+<label for="aff-invite-password" style="display:block;font-weight:700;font-size:14px;margin:14px 0 6px">Defina sua senha (mínimo 8 caracteres)</label>
+<input id="aff-invite-password" type="password" required minlength="8" autocomplete="new-password" style="width:100%;min-height:48px;padding:10px 12px;border:1px solid #c9d3ee;border-radius:10px;font:16px Manrope,sans-serif">
+<button class="btn" type="submit" style="margin-top:16px;border:0;cursor:pointer">Definir senha e entrar</button>
+</form>
+
+<form id="aff-login-form">
+<label for="aff-email" style="display:block;font-weight:700;font-size:14px;margin:14px 0 6px">E-mail</label>
+<input id="aff-email" type="email" required autocomplete="email" style="width:100%;min-height:48px;padding:10px 12px;border:1px solid #c9d3ee;border-radius:10px;font:16px Manrope,sans-serif">
+<label for="aff-password" style="display:block;font-weight:700;font-size:14px;margin:14px 0 6px">Senha</label>
+<input id="aff-password" type="password" required autocomplete="current-password" style="width:100%;min-height:48px;padding:10px 12px;border:1px solid #c9d3ee;border-radius:10px;font:16px Manrope,sans-serif">
+<div id="aff-store-picker" hidden>
+<label for="aff-store" style="display:block;font-weight:700;font-size:14px;margin:14px 0 6px">Escolha a loja</label>
+<select id="aff-store" style="width:100%;min-height:48px;padding:10px 12px;border:1px solid #c9d3ee;border-radius:10px;font:16px Manrope,sans-serif"></select>
+</div>
+<button class="btn" type="submit" style="margin-top:16px;border:0;cursor:pointer">Entrar</button>
+<p class="note" style="margin-top:12px">Ainda não tem senha? Peça o link de convite ao lojista — é nele que você define sua senha.</p>
+</form>
+
+<div id="aff-dash" hidden>
+<div class="grid" id="aff-kpis" style="margin:16px 0"></div>
+<div id="aff-entry" hidden style="background:#fff7e0;border:1px solid #FFAD00;border-radius:12px;padding:16px;margin-bottom:16px">
+<b>Taxa de entrada pendente</b>
+<p class="mut" id="aff-entry-text"></p>
+<button class="btn" type="button" id="aff-entry-pay" style="margin-top:12px;border:0;cursor:pointer">Pagar taxa de entrada com Pix</button>
+<div id="aff-entry-result" style="margin-top:12px"></div>
+</div>
+<h2 style="font-size:19px">Seus produtos (mais vendidos primeiro)</h2>
+<div id="aff-mix"><p class="mut">Carregando...</p></div>
+<h2 style="font-size:19px;margin-top:20px">Suas vendas</h2>
+<div id="aff-sales"><p class="mut">Carregando...</p></div>
+<button class="btn" type="button" id="aff-logout" style="margin-top:20px;border:0;cursor:pointer;background:#1E3A8A;color:#fff">Sair</button>
+</div>
+</div>
+<script>
+(function(){
+  const $=id=>document.getElementById(id);
+  const brl=c=>'R$ '+(Number(c||0)/100).toLocaleString('pt-BR',{minimumFractionDigits:2});
+  const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  let csrf='';
+  function show(text,ok){const m=$('aff-msg');m.textContent=text;m.style.display='block';m.style.background=ok?'#e7f7ec':'#fdecec';m.style.color=ok?'#14532d':'#8a1f1f';}
+  async function api(path,opts){
+    const r=await fetch(path,Object.assign({headers:{'Content-Type':'application/json','X-CSRF-Token':csrf}},opts||{}));
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok){const e=new Error(d.error||('HTTP '+r.status));e.data=d;throw e;}
+    return d;
+  }
+  function renderDash(d){
+    csrf=d.csrf_token||csrf;
+    $('aff-login-form').hidden=true;$('aff-invite-form').hidden=true;$('aff-dash').hidden=false;
+    const a=d.affiliate;
+    $('aff-area-title').textContent='Olá, '+a.name;
+    $('aff-area-sub').textContent=(d.store&&d.store.name?d.store.name+' · ':'')
+      +'Grupo '+(a.group_number??'—')+' · Comissão '+Number(a.commission_pct).toLocaleString('pt-BR')+'%'
+      +(a.status==='pending_payment'?' · aguardando taxa de entrada':'');
+    const kpi=(label,value)=>'<div class="step"><b>'+esc(label)+'</b><p style="font-size:22px;color:#121a36">'+esc(value)+'</p></div>';
+    $('aff-kpis').innerHTML=kpi('A receber',brl(a.receivable_cents))
+      +kpi('Pendente',brl(a.commission_pending_cents))
+      +kpi('Já pago',brl(a.paid_total_cents))
+      +kpi('Acumulado',brl(a.commission_accumulated_cents));
+    if(d.entry_fee&&d.entry_fee.required){
+      $('aff-entry').hidden=false;
+      $('aff-entry-text').textContent='Para ativar sua conta de afiliado, pague a taxa única de '
+        +brl(d.entry_fee.amount_cents)+'. A ativação é automática quando o Pix é confirmado.';
+    }else $('aff-entry').hidden=true;
+    $('aff-mix').innerHTML=d.product_mix.length
+      ? '<ul>'+d.product_mix.map(m=>'<li><b>'+esc(m.product_title)+'</b> — '+m.sales_count+' venda(s), '+brl(m.total_sold_cents)+' vendidos, comissão '+brl(m.commission_cents)+'</li>').join('')+'</ul>'
+      : '<p class="mut">Nenhuma venda ainda. Divulgue os anúncios nos seus grupos para começar.</p>';
+    $('aff-sales').innerHTML=d.sales.length
+      ? '<ul>'+d.sales.map(s=>'<li>'+esc(s.product_title)+' — '+brl(s.sale_amount_cents)+' · comissão '+brl(s.commission_cents)+' · '+esc(s.status)+'</li>').join('')+'</ul>'
+      : '<p class="mut">Nenhuma venda registrada ainda.</p>';
+  }
+  async function loadDash(){
+    try{renderDash(await api('/api/affiliate-auth/me'));return true;}
+    catch(e){return false;}
+  }
+  const params=new URLSearchParams(location.search);
+  const invite=params.get('invite');
+  (async()=>{
+    if(await loadDash())return;
+    if(invite){
+      try{
+        const d=await api('/api/affiliate-invite/'+invite);
+        $('aff-login-form').hidden=true;$('aff-invite-form').hidden=false;
+        $('aff-invite-info').textContent='Convite da loja '+(d.store.name||'')+' para '+d.affiliate.name
+          +' (grupo '+(d.affiliate.group_number??'—')+', comissão '+Number(d.affiliate.commission_pct).toLocaleString('pt-BR')+'%).'
+          +(d.entry_fee&&d.entry_fee.required?' Há uma taxa única de entrada de '+brl(d.entry_fee.amount_cents)+', paga depois de definir a senha.':'');
+        if(d.affiliate.email)$('aff-email').value=d.affiliate.email;
+      }catch(e){show(e.message);}
+    }
+  })();
+  $('aff-invite-form').addEventListener('submit',async e=>{
+    e.preventDefault();
+    try{
+      await api('/api/affiliate-auth/accept-invite',{method:'POST',body:JSON.stringify({token:invite,password:$('aff-invite-password').value})});
+      history.replaceState(null,'','/afiliado.html');
+      await loadDash();
+    }catch(err){show(err.message);}
+  });
+  $('aff-login-form').addEventListener('submit',async e=>{
+    e.preventDefault();
+    const body={email:$('aff-email').value.trim(),password:$('aff-password').value};
+    if(!$('aff-store-picker').hidden&&$('aff-store').value)body.tenant_id=Number($('aff-store').value);
+    try{
+      await api('/api/affiliate-auth/login',{method:'POST',body:JSON.stringify(body)});
+      await loadDash();
+    }catch(err){
+      if(err.data&&err.data.stores){
+        $('aff-store').innerHTML=err.data.stores.map(s=>'<option value="'+s.tenant_id+'">'+esc(s.name)+'</option>').join('');
+        $('aff-store-picker').hidden=false;
+      }
+      show(err.message);
+    }
+  });
+  $('aff-entry-pay').addEventListener('click',async()=>{
+    const btn=$('aff-entry-pay');btn.disabled=true;
+    try{
+      const d=await api('/api/affiliate-auth/entry-fee/checkout',{method:'POST',body:'{}'});
+      $('aff-entry-result').innerHTML=(d.qr_code_image?'<img alt="QR Code Pix" style="max-width:240px;width:100%" src="'+esc(d.qr_code_image)+'">':'')
+        +(d.payment_link_url?'<p><a href="'+esc(d.payment_link_url)+'" target="_blank" rel="noopener">Abrir link de pagamento</a></p>':'')
+        +(d.br_code?'<p class="note" style="word-break:break-all">'+esc(d.br_code)+'</p>':'')
+        +'<p class="note">'+esc(d.note||'A ativação é automática após a confirmação do Pix.')+'</p>';
+      const iv=setInterval(async()=>{if(await loadDash()){const el=$('aff-entry');if(el.hidden)clearInterval(iv);}},10000);
+      setTimeout(()=>clearInterval(iv),10*60*1000);
+    }catch(err){show(err.message);}finally{btn.disabled=false;}
+  });
+  $('aff-logout').addEventListener('click',async()=>{
+    await api('/api/affiliate-auth/logout',{method:'POST',body:'{}'}).catch(()=>{});
+    location.reload();
+  });
+})();
+</script>
 <div class="card">
 <h2>Como funciona</h2>
 <div class="grid">

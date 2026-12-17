@@ -44,6 +44,20 @@ input:focus{outline:3px solid #FFAD00;outline-offset:1px;border-color:#1E3A8A}
 <label for="li-password">Senha</label>
 <input id="li-password" type="password" required autocomplete="current-password">
 <button class="btn pri" type="submit">Entrar</button>
+<button class="back" type="button" id="forgot-open" style="background:none;border:0;cursor:pointer;font:inherit;width:100%">Esqueci minha senha</button>
+</form>
+
+<form id="form-forgot" hidden>
+<label for="fg-email">E-mail da conta</label>
+<input id="fg-email" type="email" required autocomplete="email">
+<button class="btn pri" type="submit">Enviar link de recuperação</button>
+<button class="back" type="button" id="forgot-back" style="background:none;border:0;cursor:pointer;font:inherit;width:100%">Voltar para entrar</button>
+</form>
+
+<form id="form-reset" hidden>
+<label for="rs-password">Nova senha (mínimo 8 caracteres)</label>
+<input id="rs-password" type="password" required minlength="8" autocomplete="new-password">
+<button class="btn pri" type="submit">Salvar nova senha</button>
 </form>
 
 <form id="form-register" hidden>
@@ -59,7 +73,7 @@ input:focus{outline:3px solid #FFAD00;outline-offset:1px;border-color:#1E3A8A}
 </form>
 
 <p class="msg" id="msg" role="alert"></p>
-<a class="btn google" href="/auth/google">Entrar com o Google</a>
+<a class="btn google" id="google-btn" href="/auth/google" hidden>Entrar com o Google</a>
 <a class="back" href="/">← Voltar para a página inicial</a>
 </div>
 <script>
@@ -68,13 +82,45 @@ const msg=$('msg');
 function show(text,ok){msg.textContent=text;msg.className='msg'+(ok?' ok':'');msg.style.display='block';}
 function tab(register){
   $('form-login').hidden=register;$('form-register').hidden=!register;
+  $('form-forgot').hidden=true;$('form-reset').hidden=true;
   $('tab-login').setAttribute('aria-selected',String(!register));
   $('tab-register').setAttribute('aria-selected',String(register));
   msg.style.display='none';
 }
 $('tab-login').addEventListener('click',()=>tab(false));
 $('tab-register').addEventListener('click',()=>tab(true));
-if(new URLSearchParams(location.search).get('cadastro')==='1')tab(true);
+const params=new URLSearchParams(location.search);
+if(params.get('cadastro')==='1')tab(true);
+if(params.get('reset_token')){
+  $('form-login').hidden=true;$('form-register').hidden=true;$('form-reset').hidden=false;
+}
+fetch('/api/auth/config').then(r=>r.json()).then(d=>{
+  if(d.google_configured)$('google-btn').hidden=false;
+}).catch(()=>{});
+$('forgot-open').addEventListener('click',()=>{
+  $('form-login').hidden=true;$('form-register').hidden=true;$('form-forgot').hidden=false;
+  $('fg-email').value=$('li-email').value;msg.style.display='none';
+});
+$('forgot-back').addEventListener('click',()=>tab(false));
+$('form-forgot').addEventListener('submit',async e=>{
+  e.preventDefault();const btn=e.target.querySelector('button');btn.disabled=true;
+  try{
+    const r=await fetch('/api/auth/forgot-password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:$('fg-email').value.trim()})});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error(d.error||('HTTP '+r.status));
+    show(d.note||'Se este e-mail tiver conta, enviamos um link de redefinição.',true);
+  }catch(err){show(err.message);}finally{btn.disabled=false;}
+});
+$('form-reset').addEventListener('submit',async e=>{
+  e.preventDefault();const btn=e.target.querySelector('button');btn.disabled=true;
+  try{
+    const r=await fetch('/api/auth/reset-password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:params.get('reset_token'),password:$('rs-password').value})});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error(d.error||('HTTP '+r.status));
+    show('Senha redefinida! Entrando...',true);
+    history.replaceState(null,'','/login.html');tab(false);
+  }catch(err){show(err.message);}finally{btn.disabled=false;}
+});
 async function submit(path,payload,button){
   button.disabled=true;show('Aguarde...',true);
   try{

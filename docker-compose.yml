@@ -44,6 +44,20 @@ services:
       OPENPIX_API_BASE: ${OPENPIX_API_BASE:-}
       OPENPIX_WEBHOOK_PUBLIC_KEY: ${OPENPIX_WEBHOOK_PUBLIC_KEY:-}
       OPENPIX_WEBHOOK_SECRET: ${OPENPIX_WEBHOOK_SECRET:-}
+      # Pacote Produto: IA da plataforma (créditos) e e-mail transacional.
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_BASE_URL: ${GEMINI_BASE_URL:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-}
+      GEMINI_VISION_MODEL: ${GEMINI_VISION_MODEL:-}
+      GEMINI_VIDEO_BASE_URL: ${GEMINI_VIDEO_BASE_URL:-}
+      GEMINI_VIDEO_MODEL_LITE: ${GEMINI_VIDEO_MODEL_LITE:-}
+      GEMINI_VIDEO_MODEL_FAST: ${GEMINI_VIDEO_MODEL_FAST:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_SECURE: ${SMTP_SECURE:-}
     networks: [multidivulgadora, edge]
 
   # ---- WhatsApp: Evolution API self-hosted (QR Code, grupos) ----

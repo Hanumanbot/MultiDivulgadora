@@ -440,3 +440,90 @@ Schema idempotente nos três lugares (`db/init.sql`,
 `POST /api/products/:id/payment-link`, `GET /api/ad-media/:publicId`,
 `GET/PUT /api/receiving`, `POST /api/receiving/withdraw`,
 `POST /api/receiving/withdrawals/:id/retry`. Textos do painel em pt/en/es.
+
+## Pacote Produto — afiliado, taxa de entrada, créditos de IA e senha
+
+Entregue em 17/12/2026. Schema idempotente nos três lugares
+(`db/init.sql`, `db/migrate-product.sql`, runtime `ensureProductSchema()`).
+Textos pt/en/es.
+
+### Login do afiliado
+
+O lojista clica em **Convidar** na linha do afiliado
+(`POST /api/affiliates/:id/invite`) e recebe um link de uso único, válido
+por 7 dias (`/afiliado.html?invite=...`), para compartilhar no WhatsApp ou
+e-mail — se o SMTP estiver configurado e o afiliado tiver e-mail, o convite
+também é enviado por e-mail. No link ele define a própria senha
+(`POST /api/affiliate-auth/accept-invite`) e entra na área dele, com
+**sessão separada** da do lojista (cookie `affiliate_session` + CSRF
+próprio). Depois, login por e-mail + senha em
+`POST /api/affiliate-auth/login` (se o mesmo e-mail for afiliado em mais de
+uma loja, a tela pede para escolher a loja). A área
+(`GET /api/affiliate-auth/me`, página `/afiliado.html`) mostra só os dados
+dele: a receber, pendente, já pago, acumulado, comissão individual, grupo,
+mix de produtos do mais ao menos vendido, vendas e pagamentos — nunca
+dados de outros afiliados/tenants nem configurações do lojista. Só o hash
+SHA-256 de tokens e sessões fica no banco; a senha do afiliado usa o mesmo
+scrypt com salt do lojista.
+
+### Taxa de entrada do afiliado
+
+Configuração em `GET/PUT /api/affiliate-program`
+(`affiliate_entry_fee_enabled`/`affiliate_entry_fee_cents`) e na tela de
+Afiliados do painel. Com a taxa ligada, afiliado novo nasce
+`pending_payment` com o valor congelado; sem taxa, entra direto. O botão
+**Pagar taxa de entrada com Pix** na área do afiliado
+(`POST /api/affiliate-auth/entry-fee/checkout`) cria a cobrança na conta
+Woovi da Multi com **split para a subconta do lojista** (mesma taxa de
+plataforma dos produtos) e o webhook `OPENPIX:CHARGE_COMPLETED` confirma,
+marca `entry_fee_paid_at` e ativa o afiliado. Sem `OPENPIX_APP_ID`, sem
+chave Pix do lojista ou sem habilitação de split, erro honesto — nada é
+cobrado silenciosamente.
+
+### Créditos de IA por plano
+
+Desenho aprovado em 13/12/2026: **imagem 5 créditos, vídeo lite 50, vídeo
+fast 100**. Incluídos: Free 25 (uma única vez), Iniciante 200/mês, Pro
+500/mês, Creators 1.000/mês, Empresarial 2.500/mês — incluídos não
+acumulam e renovam na virada do mês (fuso America/Sao_Paulo); upgrade no
+meio do mês completa até o teto do novo plano. Pacotes avulsos: 500 por
+R$ 49,90 (US$ 9,90), 1.500 por R$ 119,90 (US$ 24,90) e 5.000 por
+R$ 349,90 (US$ 69,90), validade de 90 dias. Saldo em lotes
+(`ai_credit_lots`) com extrato (`ai_credit_ledger`) em
+`GET /api/ai/credits`; compra em `POST /api/ai/credits/purchase` via Pix
+OpenPix ou cartão Stripe, creditada só pelo webhook confirmado
+(idempotente). A geração reserva os créditos antes e **debita só no
+sucesso** — falha libera a reserva sem debitar. Vale para a análise de
+foto (imagem, 5) e para o vídeo da plataforma (lite/fast conforme
+`quality`); o criativo com máscara é local e não consome crédito. **BYOK
+não debita**: com a IA do cliente conectada, a geração usa a chave dele;
+sem BYOK (ou com `funding:'credits'`), usa a IA da plataforma. A chave da
+plataforma é só por env (`GEMINI_API_KEY` e modelos `GEMINI_*` no
+`.env.example`, repassadas no `docker-compose.yml`) — sem ela, os créditos
+aparecem no painel mas a geração por créditos responde erro honesto e o
+BYOK segue funcionando.
+
+### Recuperação de senha e login Google
+
+`POST /api/auth/forgot-password` cria token de uso único (1 hora, só o
+hash no banco) e envia o link por SMTP nativo (`SMTP_HOST/PORT/USER/PASS/
+FROM`, STARTTLS na 587 ou TLS na 465). Sem SMTP configurado, responde 503
+honesto e nenhum token é criado nem exposto; com SMTP, a resposta é sempre
+a mesma, exista o e-mail ou não. `POST /api/auth/reset-password` troca a
+senha e derruba as sessões antigas. O login Google já existia
+(`GOOGLE_CLIENT_ID/SECRET` por env, mesmo e-mail vincula à conta do
+formulário sem duplicar tenant); agora `GET /api/auth/config` informa se
+ele está configurado e o botão na página de login só aparece quando está —
+sem credenciais, o login por formulário funciona normalmente.
+
+### O que depende de credencial real
+
+- **SMTP** (`SMTP_*` no `.env` da VPS): recuperação de senha e convite por
+  e-mail. Sem ele, convite funciona pelo link compartilhado manualmente.
+- **Google** (`GOOGLE_CLIENT_ID/SECRET` + redirect autorizado no Google
+  Cloud): botão de login com Google.
+- **Gemini da plataforma** (`GEMINI_API_KEY` + confirmar modelos
+  `GEMINI_MODEL`/`GEMINI_VIDEO_MODEL_LITE/FAST` disponíveis na conta):
+  geração por créditos. Sem ela, só BYOK.
+- **Woovi produção com split habilitado**: taxa de entrada e compra de
+  pacotes via Pix; Stripe para pacotes no cartão.

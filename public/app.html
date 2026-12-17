@@ -336,6 +336,23 @@ td .mut{font-size:13px}
   </form>
 </div>
 <div class="card">
+  <div class="card-head"><div><h2>Créditos de IA</h2><p class="sub">Geração com a IA da plataforma: imagem 5 créditos, vídeo lite 50, vídeo fast 100. Débito só no sucesso; com sua IA (BYOK) não debita.</p></div></div>
+  <div id="credits-msg"></div>
+  <div class="kpis" style="margin:14px 0">
+    <div class="kpi"><div class="k-label">Disponível</div><div class="k-value" id="credits-available">—</div></div>
+    <div class="kpi"><div class="k-label">Incluídos do plano</div><div class="k-value" id="credits-included">—</div></div>
+    <div class="kpi"><div class="k-label">Pacotes comprados</div><div class="k-value" id="credits-purchased">—</div></div>
+    <div class="kpi"><div class="k-label">Reservados</div><div class="k-value" id="credits-reserved">—</div></div>
+  </div>
+  <p class="sub" id="credits-note">Carregando...</p>
+  <h3>Comprar pacote (validade de 90 dias)</h3>
+  <div id="credits-packs" style="display:flex;gap:10px;flex-wrap:wrap;margin:10px 0"></div>
+  <div id="credits-result"></div>
+  <h3>Extrato de créditos</h3>
+  <div class="table-wrap"><table><thead><tr><th>Quando</th><th>Descrição</th><th>Créditos</th><th>Saldo</th></tr></thead>
+  <tbody id="credits-ledger"><tr><td colspan="4" class="mut">Carregando...</td></tr></tbody></table></div>
+</div>
+<div class="card">
   <div class="card-head"><div><h2 data-ai-groups-title>Configuração por grupo</h2><p class="sub" data-ai-groups-sub>Ligue só o que quiser em cada grupo. Moderação padrão: só sinalizar.</p></div></div>
   <div id="ai-groups"><p class="mut">Carregando...</p></div>
   <div id="ai-conn-limits"></div>
@@ -372,8 +389,18 @@ td .mut{font-size:13px}
   <div class="card-head"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><path d="M16 5.2a3.5 3.5 0 0 1 0 6.1M18.5 14.9c1.7.8 2.5 2.4 2.5 5.1"/></svg></span>
   <div><h2>Afiliados</h2><p class="sub">Cada afiliado tem seu grupo (ex.: grupo 17) e sua comissão. A venda registrada entra no acumulado dele.</p></div></div>
   <div id="aff-msg"></div>
-  <div class="table-wrap"><table><thead><tr><th>Afiliado</th><th>Grupo</th><th>Comissão</th><th>Vendas</th><th>Acumulado</th><th>A receber</th></tr></thead>
-  <tbody id="aff-rows"><tr><td colspan="6" class="mut">Carregando...</td></tr></tbody></table></div>
+  <h3>Programa de afiliados</h3>
+  <p class="sub">Taxa única de entrada opcional: o afiliado fica pendente até pagar via Pix (split para sua subconta). O convite é o link onde ele define a senha da área dele.</p>
+  <form id="aff-program-form">
+  <div class="frow">
+  <div><label><input type="checkbox" id="aff-fee-enabled"> Cobrar taxa de entrada</label></div>
+  <div><label for="aff-fee-value">Valor da taxa (R$)</label><input id="aff-fee-value" type="number" min="0" step="0.01" placeholder="49,90"></div>
+  </div>
+  <button class="btn" type="submit">Salvar programa</button>
+  </form>
+  <div class="divider"></div>
+  <div class="table-wrap"><table><thead><tr><th>Afiliado</th><th>Grupo</th><th>Comissão</th><th>Vendas</th><th>Acumulado</th><th>A receber</th><th>Acesso</th></tr></thead>
+  <tbody id="aff-rows"><tr><td colspan="7" class="mut">Carregando...</td></tr></tbody></table></div>
   <div class="divider"></div>
   <h3>Novo afiliado</h3>
   <form id="aff-form">
@@ -559,7 +586,7 @@ const PLAN_NAMES={free:'Free',ini:'Iniciante',pro:'Pro',cre:'Creators',emp:'Empr
     $('side-email').textContent=(d.user&&d.user.email)||'';
     $('side-avatar').textContent=(((d.tenant&&d.tenant.name)||'M').trim()[0]||'M').toUpperCase();
     $('top-plan-badge').textContent='Plano '+planName;
-    loadWhatsApp();loadAffiliates();loadAds();loadAi();loadReceiving();applyPhotoI18n();
+    loadWhatsApp();loadAffiliates();loadAds();loadAi();loadCredits();loadReceiving();applyPhotoI18n();
   }catch(e){location.href='/login.html';}
 })();
 
@@ -720,8 +747,11 @@ document.addEventListener('click',async(ev)=>{
 async function loadAffiliates(){
   try{
     const rows=await api('/api/affiliates');affRows=rows;renderOverview();
-    $('aff-rows').innerHTML=rows.length?rows.map(a=>'<tr><td><b>'+esc(a.name)+'</b>'+(a.email?'<br><span class="mut">'+esc(a.email)+'</span>':'')+'</td><td>'+(a.group_number??'—')+'</td><td>'+Number(a.commission_pct).toLocaleString('pt-BR')+'%</td><td>'+a.sales_count+'<br><span class="mut">'+brl(a.total_sold_cents)+'</span></td><td>'+brl(a.commission_accumulated_cents)+'</td><td><b>'+brl(a.receivable_cents)+'</b>'+(a.paid_total_cents?'<br><span class="mut">pago '+brl(a.paid_total_cents)+'</span>':'')+'</td></tr>').join(''):emptyRow(6,'Nenhum afiliado ainda','Adicione o primeiro afiliado abaixo: ele ganha um grupo e uma comissão própria.');
-  }catch(e){$('aff-rows').innerHTML='<tr><td colspan="6" class="err">'+esc(e.message)+'</td></tr>';}
+    $('aff-rows').innerHTML=rows.length?rows.map(a=>'<tr><td><b>'+esc(a.name)+'</b>'+(a.email?'<br><span class="mut">'+esc(a.email)+'</span>':'')+'</td><td>'+(a.group_number??'—')+'</td><td>'+Number(a.commission_pct).toLocaleString('pt-BR')+'%</td><td>'+a.sales_count+'<br><span class="mut">'+brl(a.total_sold_cents)+'</span></td><td>'+brl(a.commission_accumulated_cents)+'</td><td><b>'+brl(a.receivable_cents)+'</b>'+(a.paid_total_cents?'<br><span class="mut">pago '+brl(a.paid_total_cents)+'</span>':'')+'</td><td>'+(a.status==='pending_payment'?'<span class="badge b-warn">aguardando taxa de entrada</span><br>':a.status==='paused'?'<span class="badge b-mut">pausado</span><br>':'<span class="badge b-ok">ativo</span><br>')+'<span class="mut">'+(a.has_access?'com acesso':'sem acesso')+'</span><br><button class="act" type="button" data-aff-invite="'+a.id+'">Convidar</button></td></tr>').join(''):emptyRow(7,'Nenhum afiliado ainda','Adicione o primeiro afiliado abaixo: ele ganha um grupo e uma comissão própria.');
+    const prog=await api('/api/affiliate-program');
+    $('aff-fee-enabled').checked=!!prog.affiliate_entry_fee_enabled;
+    $('aff-fee-value').value=prog.affiliate_entry_fee_cents?(prog.affiliate_entry_fee_cents/100).toFixed(2):'';
+  }catch(e){$('aff-rows').innerHTML='<tr><td colspan="7" class="err">'+esc(e.message)+'</td></tr>';}
 }
 async function loadAds(){
   try{
@@ -1206,6 +1236,58 @@ function renderChart(){
   });
   price(); setInterval(price,3000);
 })();
+
+$('aff-program-form').addEventListener('submit',async(ev)=>{
+  ev.preventDefault();
+  try{
+    await api('/api/affiliate-program',{method:'PUT',body:JSON.stringify({
+      affiliate_entry_fee_enabled:$('aff-fee-enabled').checked,
+      affiliate_entry_fee_cents:Math.round(Number($('aff-fee-value').value||0)*100)})});
+    msg('aff-msg','Programa de afiliados salvo.',true);
+  }catch(e){msg('aff-msg',e.message,false);}
+});
+document.addEventListener('click',async(ev)=>{
+  const inv=ev.target.closest('[data-aff-invite]');
+  if(!inv)return;
+  inv.disabled=true;
+  try{
+    const d=await api('/api/affiliates/'+inv.dataset.affInvite+'/invite',{method:'POST',body:'{}'});
+    msg('aff-msg',(d.note||'Link de convite pronto:')+' '+d.invite_url,true);
+    if(navigator.clipboard)navigator.clipboard.writeText(d.invite_url).catch(()=>{});
+  }catch(e){msg('aff-msg',e.message,false);}
+  inv.disabled=false;
+});
+async function loadCredits(){
+  try{
+    const d=await api('/api/ai/credits');
+    $('credits-available').textContent=d.available;
+    $('credits-included').textContent=d.included_balance;
+    $('credits-purchased').textContent=d.purchased_balance;
+    $('credits-reserved').textContent=d.reserved;
+    $('credits-note').textContent=d.note+' Incluídos neste plano: '+d.included_monthly+(d.plan==='free'?' (única vez)':'/mês')+'.';
+    $('credits-packs').innerHTML=d.packs.map(pk=>'<span style="display:inline-flex;gap:6px;align-items:center"><b>'+pk.credits+' créditos</b> '+brl(pk.brl_cents)
+      +' <button class="act" type="button" data-credit-pack="'+pk.id+'" data-credit-provider="openpix">Pix</button>'
+      +' <button class="act" type="button" data-credit-pack="'+pk.id+'" data-credit-provider="stripe">Cartão</button></span>').join('');
+    $('credits-ledger').innerHTML=d.ledger.length?d.ledger.map(l=>'<tr><td>'+fmtDate(l.created_at)+'</td><td>'+esc(l.description||l.kind)+'</td><td>'+(l.credits>0?'+':'')+l.credits+'</td><td>'+l.balance_after+'</td></tr>').join('')
+      :emptyRow(4,'Nenhum movimento ainda','Os créditos incluídos do plano e as compras aparecem aqui.');
+  }catch(e){$('credits-note').textContent=e.message;}
+}
+document.addEventListener('click',async(ev)=>{
+  const btn=ev.target.closest('[data-credit-pack]');
+  if(!btn)return;
+  btn.disabled=true;
+  try{
+    const d=await api('/api/ai/credits/purchase',{method:'POST',body:JSON.stringify({
+      pack:btn.dataset.creditPack,provider:btn.dataset.creditProvider})});
+    if(d.url){location.href=d.url;return;}
+    $('credits-result').innerHTML=(d.qr_code_image?'<img alt="QR Code Pix" style="max-width:240px;width:100%" src="'+esc(d.qr_code_image)+'">':'')
+      +(d.payment_link_url?'<p><a href="'+esc(d.payment_link_url)+'" target="_blank" rel="noopener">Abrir link de pagamento</a></p>':'')
+      +(d.br_code?'<p class="mut" style="word-break:break-all">'+esc(d.br_code)+'</p>':'')
+      +'<p class="mut">'+esc(d.note||'Os créditos entram após a confirmação do pagamento.')+'</p>';
+    const iv=setInterval(loadCredits,10000);setTimeout(()=>clearInterval(iv),10*60*1000);
+  }catch(e){msg('credits-msg',e.message,false);}
+  btn.disabled=false;
+});
 </script>
 </body>
 </html>

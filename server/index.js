@@ -7,6 +7,8 @@
 'use strict';
 const http = require('http');
 const https = require('https');
+const net = require('net');
+const tls = require('tls');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -50,6 +52,29 @@ const OPENPIX_API_BASE = (process.env.OPENPIX_API_BASE || 'https://api.woovi.com
 const OPENPIX_WEBHOOK_PUBLIC_KEY = process.env.OPENPIX_WEBHOOK_PUBLIC_KEY || '';
 const OPENPIX_WEBHOOK_SECRET = process.env.OPENPIX_WEBHOOK_SECRET || '';
 const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || '').replace(/\/$/, '');
+// IA da plataforma (créditos por plano): chave SÓ por env, nunca no código.
+// Sem GEMINI_API_KEY, geração por créditos responde erro honesto e o BYOK
+// do cliente continua funcionando.
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
+const GEMINI_BASE_URL = (process.env.GEMINI_BASE_URL
+  || 'https://generativelanguage.googleapis.com/v1beta/openai').replace(/\/$/, '');
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+const GEMINI_VISION_MODEL = process.env.GEMINI_VISION_MODEL || GEMINI_MODEL;
+const GEMINI_VIDEO_BASE_URL = (process.env.GEMINI_VIDEO_BASE_URL
+  || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/$/, '');
+const GEMINI_VIDEO_MODEL_LITE = process.env.GEMINI_VIDEO_MODEL_LITE || 'veo-3.1-lite-generate-preview';
+const GEMINI_VIDEO_MODEL_FAST = process.env.GEMINI_VIDEO_MODEL_FAST || 'veo-3.1-fast-generate-preview';
+// E-mail transacional (recuperação de senha e convite de afiliado).
+// Sem SMTP configurado, nenhum e-mail é fingido: a rota responde erro
+// honesto e o seam fica pronto para quando as variáveis entrarem no .env.
+const SMTP_HOST = process.env.SMTP_HOST || '';
+const SMTP_PORT = Number(process.env.SMTP_PORT || 587) || 587;
+const SMTP_USER = process.env.SMTP_USER || '';
+const SMTP_PASS = process.env.SMTP_PASS || '';
+const SMTP_FROM = process.env.SMTP_FROM || SMTP_USER;
+const SMTP_SECURE = process.env.SMTP_SECURE === 'true' || SMTP_PORT === 465;
+function smtpConfigured() { return !!(SMTP_HOST && SMTP_FROM); }
+function googleConfigured() { return !!(GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET); }
 // Preços USD mensais PROVISÓRIOS (aprovação do Rodrigo pendente; espelho em
 // public/i18n.js). Sem conversão automática de câmbio.
 const PLAN_PRICES_USD = { free: 0, ini: 12, pro: 19, cre: 29, emp: 59 };
@@ -557,6 +582,18 @@ async function ensurePhotoAdSchema() {
   return true;
 }
 
+// Pacote Produto: DDL idêntico a db/migrate-product.sql (idempotente).
+let productSchemaReady = false;
+async function ensureProductSchema() {
+  if (productSchemaReady) return true;
+  if (!pool) return false;
+  await ensureAffiliateSchema();
+  await ensurePhotoAdSchema();
+  await pool.query("-- Pacote Produto (17/12/2026): login do afiliado, taxa de entrada com\n-- split, cr\u00e9ditos de IA por plano e recupera\u00e7\u00e3o de senha.\n-- Idempotente nos 3 lugares: db/init.sql, db/migrate-product.sql e\n-- ensureProductSchema() em server/index.js.\n\n-- Afiliado ganha senha pr\u00f3pria e status de taxa de entrada pendente.\nALTER TABLE affiliates ADD COLUMN IF NOT EXISTS password_hash TEXT;\nALTER TABLE affiliates ADD COLUMN IF NOT EXISTS entry_fee_amount_cents INTEGER\n  CHECK (entry_fee_amount_cents IS NULL OR entry_fee_amount_cents >= 0);\nALTER TABLE affiliates ADD COLUMN IF NOT EXISTS entry_fee_paid_at TIMESTAMPTZ;\nALTER TABLE affiliates DROP CONSTRAINT IF EXISTS affiliates_status_check;\nALTER TABLE affiliates ADD CONSTRAINT affiliates_status_check\n  CHECK (status IN ('active','paused','pending_payment'));\n\n-- Tokens de uso \u00fanico (convite do afiliado e recupera\u00e7\u00e3o de senha).\n-- S\u00f3 o hash SHA-256 do token fica no banco; o token puro nunca \u00e9 logado.\nCREATE TABLE IF NOT EXISTS auth_tokens (\n  id SERIAL PRIMARY KEY,\n  purpose TEXT NOT NULL CHECK (purpose IN ('affiliate_invite','password_reset')),\n  tenant_id INTEGER REFERENCES tenants(id) ON DELETE CASCADE,\n  user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,\n  affiliate_id INTEGER REFERENCES affiliates(id) ON DELETE CASCADE,\n  token_hash TEXT NOT NULL UNIQUE,\n  expires_at TIMESTAMPTZ NOT NULL,\n  used_at TIMESTAMPTZ,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT now()\n);\nCREATE INDEX IF NOT EXISTS idx_auth_tokens_lookup\n  ON auth_tokens(purpose, token_hash);\n\n-- Sess\u00e3o do afiliado: separada da sess\u00e3o do lojista (cookie pr\u00f3prio).\nCREATE TABLE IF NOT EXISTS affiliate_sessions (\n  id SERIAL PRIMARY KEY,\n  token_hash TEXT NOT NULL UNIQUE,\n  affiliate_id INTEGER NOT NULL REFERENCES affiliates(id) ON DELETE CASCADE,\n  tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,\n  expires_at TIMESTAMPTZ NOT NULL,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT now()\n);\nCREATE INDEX IF NOT EXISTS idx_affiliate_sessions_token\n  ON affiliate_sessions(token_hash);\n\n-- Cobran\u00e7a da taxa de entrada do afiliado: conta Woovi da Multi com split\n-- para a subconta do lojista (mesmo desenho dos produtos).\nCREATE TABLE IF NOT EXISTS affiliate_entry_charges (\n  id SERIAL PRIMARY KEY,\n  tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,\n  affiliate_id INTEGER NOT NULL REFERENCES affiliates(id) ON DELETE CASCADE,\n  correlation_id TEXT NOT NULL UNIQUE,\n  payment_link_url TEXT,\n  br_code TEXT,\n  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),\n  platform_fee_pct NUMERIC(6,2),\n  platform_fee_cents INTEGER NOT NULL DEFAULT 0 CHECK (platform_fee_cents >= 0),\n  seller_amount_cents INTEGER NOT NULL DEFAULT 0 CHECK (seller_amount_cents >= 0),\n  subaccount_pix_key TEXT,\n  status TEXT NOT NULL DEFAULT 'pending'\n    CHECK (status IN ('pending','paid','cancelled','expired')),\n  paid_at TIMESTAMPTZ,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),\n  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()\n);\nCREATE INDEX IF NOT EXISTS idx_aff_entry_charges_affiliate\n  ON affiliate_entry_charges(affiliate_id, created_at DESC);\n\n-- Cr\u00e9ditos de IA por plano (desenho aprovado em 13/12/2026).\n-- Saldo em lotes: inclu\u00eddos do plano (n\u00e3o acumulam, renovam por m\u00eas;\n-- Free = 25 uma \u00fanica vez) e pacotes comprados (validade de 90 dias).\nCREATE TABLE IF NOT EXISTS ai_credit_accounts (\n  tenant_id INTEGER PRIMARY KEY REFERENCES tenants(id) ON DELETE CASCADE,\n  included_period TEXT,\n  included_granted INTEGER NOT NULL DEFAULT 0 CHECK (included_granted >= 0),\n  free_granted BOOLEAN NOT NULL DEFAULT false,\n  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()\n);\nCREATE TABLE IF NOT EXISTS ai_credit_lots (\n  id SERIAL PRIMARY KEY,\n  tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,\n  source TEXT NOT NULL CHECK (source IN ('included','purchased')),\n  amount INTEGER NOT NULL CHECK (amount > 0),\n  remaining INTEGER NOT NULL CHECK (remaining >= 0),\n  period TEXT,\n  reference TEXT UNIQUE,\n  expires_at TIMESTAMPTZ,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT now()\n);\nCREATE INDEX IF NOT EXISTS idx_ai_credit_lots_tenant\n  ON ai_credit_lots(tenant_id, source, expires_at);\nCREATE TABLE IF NOT EXISTS ai_credit_ledger (\n  id SERIAL PRIMARY KEY,\n  tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,\n  kind TEXT NOT NULL CHECK (kind IN\n    ('included_grant','purchase','debit','expire','adjustment')),\n  credits INTEGER NOT NULL,\n  balance_after INTEGER NOT NULL,\n  description TEXT,\n  reference TEXT UNIQUE,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT now()\n);\nCREATE INDEX IF NOT EXISTS idx_ai_credit_ledger_tenant\n  ON ai_credit_ledger(tenant_id, created_at DESC);\n-- Reserva antes de gerar; d\u00e9bito s\u00f3 no sucesso (commit), falha libera.\nCREATE TABLE IF NOT EXISTS ai_credit_reservations (\n  id SERIAL PRIMARY KEY,\n  tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,\n  credits INTEGER NOT NULL CHECK (credits > 0),\n  kind TEXT NOT NULL,\n  status TEXT NOT NULL DEFAULT 'reserved'\n    CHECK (status IN ('reserved','committed','released')),\n  reference TEXT NOT NULL UNIQUE,\n  expires_at TIMESTAMPTZ NOT NULL,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),\n  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()\n);\nCREATE INDEX IF NOT EXISTS idx_ai_credit_reservations_tenant\n  ON ai_credit_reservations(tenant_id, status);\n-- Compra de pacote de cr\u00e9ditos (Pix OpenPix ou cart\u00e3o Stripe); o webhook\n-- confirmado credita o lote, idempotente por (provider, external_id).\nCREATE TABLE IF NOT EXISTS ai_credit_purchases (\n  id SERIAL PRIMARY KEY,\n  tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,\n  provider TEXT NOT NULL CHECK (provider IN ('stripe','openpix')),\n  external_id TEXT NOT NULL,\n  pack TEXT NOT NULL,\n  credits INTEGER NOT NULL CHECK (credits > 0),\n  currency TEXT NOT NULL,\n  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),\n  status TEXT NOT NULL DEFAULT 'pending'\n    CHECK (status IN ('pending','paid','failed','cancelled','expired')),\n  paid_at TIMESTAMPTZ,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),\n  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),\n  UNIQUE (provider, external_id)\n);\nCREATE INDEX IF NOT EXISTS idx_ai_credit_purchases_tenant\n  ON ai_credit_purchases(tenant_id, created_at DESC);\n\n-- V\u00eddeo gerado com cr\u00e9ditos da plataforma: reserva ligada \u00e0 m\u00eddia para\n-- debitar s\u00f3 quando o v\u00eddeo fica pronto (falha libera a reserva).\nALTER TABLE ad_media ADD COLUMN IF NOT EXISTS credit_reservation_id INTEGER\n  REFERENCES ai_credit_reservations(id) ON DELETE SET NULL;\nALTER TABLE ad_media ADD COLUMN IF NOT EXISTS credit_cost INTEGER\n  CHECK (credit_cost IS NULL OR credit_cost >= 0);\nALTER TABLE ad_media ADD COLUMN IF NOT EXISTS funding TEXT\n  CHECK (funding IS NULL OR funding IN ('byok','credits'));\n");
+  productSchemaReady = true;
+  return true;
+}
+
 // Chamada à Evolution com timeout. Erros carregam .status (HTTP) ou
 // .unreachable (rede/timeout) para o chamador decidir fila vs falha.
 // A mensagem é resumida e NUNCA inclui a chave.
@@ -827,6 +864,8 @@ const AFFILIATE_TOTALS_SQL = `
   (SELECT COALESCE(sum(p.amount_cents),0)::bigint FROM affiliate_payouts p WHERE p.affiliate_id=a.id) AS paid_total_cents`;
 function affiliateRow(row) {
   const accumulated = Number(row.commission_accumulated_cents || 0);
+  const hasAccess = !!row.password_hash;
+  delete row.password_hash;
   const paid = Number(row.paid_total_cents || 0);
   return Object.assign({}, row, {
     commission_pct: Number(row.commission_pct),
@@ -836,6 +875,7 @@ function affiliateRow(row) {
     commission_pending_cents: Number(row.commission_pending_cents || 0),
     paid_total_cents: paid,
     receivable_cents: Math.max(accumulated - paid, 0),
+    has_access: hasAccess,
   });
 }
 async function uniqueSlug(client, name) {
@@ -1036,22 +1076,24 @@ function mediaPublic(row) {
     width: row.width, height: row.height, duration_seconds: row.duration_seconds,
     aspect: row.aspect, style: row.style, status: row.status, provider: row.provider,
     prompt: row.prompt, error: row.error,
+    credit_cost: row.credit_cost || null, funding: row.funding || null,
     url: row.status === 'ready' ? '/api/ad-media/' + row.public_id : null,
     download_url: row.status === 'ready' ? '/api/ad-media/' + row.public_id + '?download=1' : null,
     created_at: row.created_at, updated_at: row.updated_at,
   };
 }
-const MEDIA_COLS = 'id, public_id, tenant_id, ad_id, product_id, kind, mime_type, size_bytes, width, height, duration_seconds, aspect, style, status, provider, provider_job_id, prompt, error, created_at, updated_at';
+const MEDIA_COLS = 'id, public_id, tenant_id, ad_id, product_id, kind, mime_type, size_bytes, width, height, duration_seconds, aspect, style, status, provider, provider_job_id, prompt, error, credit_reservation_id, credit_cost, funding, created_at, updated_at';
 async function insertMedia(fields) {
   const publicId = crypto.randomUUID();
   const r = await query(
-    `INSERT INTO ad_media (public_id, tenant_id, ad_id, product_id, kind, mime_type, size_bytes, width, height, duration_seconds, aspect, style, status, provider, provider_job_id, prompt, error, data)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING ${MEDIA_COLS}`,
+    `INSERT INTO ad_media (public_id, tenant_id, ad_id, product_id, kind, mime_type, size_bytes, width, height, duration_seconds, aspect, style, status, provider, provider_job_id, prompt, error, data, credit_reservation_id, credit_cost, funding)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING ${MEDIA_COLS}`, 
     [publicId, fields.tenant_id, fields.ad_id || null, fields.product_id || null, fields.kind,
      fields.mime_type, fields.data ? fields.data.length : 0, fields.width || null, fields.height || null,
      fields.duration_seconds || null, fields.aspect || null, fields.style || null,
      fields.status || 'ready', fields.provider || null, fields.provider_job_id || null,
-     fields.prompt || null, fields.error || null, fields.data || null]);
+     fields.prompt || null, fields.error || null, fields.data || null,
+     fields.credit_reservation_id || null, fields.credit_cost || null, fields.funding || null]);
   return r.rows[0];
 }
 async function latestAdPhoto(tenantId, adId) {
@@ -1273,8 +1315,12 @@ async function runVideoJob(mediaId) {
       const media = r.rows[0];
       if (!media || media.status !== 'generating') return;
       const conn = await tenantAiConn(media.tenant_id);
-      const cfg = videoConfig(conn);
-      if (!cfg) throw new Error('Provedor de vídeo desconectado durante a geração — reconecte e gere novamente');
+      const cfg = media.funding === 'credits'
+        ? platformVideoConfig(media.credit_cost >= AI_CREDIT_COSTS.video_fast ? 'fast' : 'lite')
+        : videoConfig(conn);
+      if (!cfg) throw new Error(media.funding === 'credits'
+        ? 'IA da plataforma não configurada (GEMINI_API_KEY) — nenhum crédito foi debitado.'
+        : 'Provedor de vídeo desconectado durante a geração — reconecte e gere novamente');
       let jobId = media.provider_job_id;
       if (!jobId) {
         const photo = await latestAdPhoto(media.tenant_id, media.ad_id);
@@ -1296,6 +1342,11 @@ async function runVideoJob(mediaId) {
         await query(
           "UPDATE ad_media SET status='ready', data=$1, mime_type=$2, size_bytes=$3, error=NULL, updated_at=now() WHERE id=$4",
           [out.buffer, out.mime, out.buffer.length, mediaId]);
+        // Débito só no sucesso: o vídeo ficou pronto, agora debita.
+        if (media.credit_reservation_id) {
+          await commitAiCredits(media.credit_reservation_id,
+            'Vídeo de anúncio gerado (' + media.credit_cost + ' créditos)');
+        }
         return;
       }
       if (Date.now() - started > VIDEO_TIMEOUT_MS) {
@@ -1305,6 +1356,8 @@ async function runVideoJob(mediaId) {
     }
   } catch (e) {
     try {
+      const cur = await query('SELECT credit_reservation_id FROM ad_media WHERE id=$1', [mediaId]);
+      if (cur.rows.length) await releaseAiCredits(cur.rows[0].credit_reservation_id);
       await query("UPDATE ad_media SET status='error', error=$1, updated_at=now() WHERE id=$2 AND status='generating'",
         [String(e && e.message ? e.message : e).slice(0, 500), mediaId]);
     } catch (_) { /* banco fora: status fica generating e retoma no boot */ }
@@ -1313,25 +1366,49 @@ async function runVideoJob(mediaId) {
 async function resumeVideoJobs() {
   if (!pool) return;
   try {
-    await ensurePhotoAdSchema();
+    await ensureProductSchema();
     const r = await query("SELECT id FROM ad_media WHERE status='generating' ORDER BY created_at ASC LIMIT 50");
     for (const row of r.rows) runVideoJob(row.id).catch(() => {});
   } catch (e) { console.warn('[video] retomada de gerações falhou:', e.message); }
 }
-async function startVideoGeneration({ tenantId, ad, productId, prompt, duration, aspect }) {
+async function startVideoGeneration({ tenantId, plan, ad, productId, prompt, duration, aspect, quality, funding }) {
+  await ensureProductSchema();
   const conn = await tenantAiConn(tenantId);
-  const cfg = videoConfig(conn);
-  if (!cfg) {
-    const err = new Error('Nenhum provedor de vídeo conectado: conecte sua chave de vídeo (Gemini/Veo ou compatível) na seção IA dos grupos, em "Sua IA (BYOK)". A imagem com máscara funciona sem isso.');
+  const byokCfg = videoConfig(conn);
+  const useCredits = funding === 'credits' || (!byokCfg && funding !== 'byok');
+  let cfg = byokCfg;
+  let reservation = null;
+  let cost = null;
+  if (useCredits) {
+    const kind = quality === 'fast' ? 'video_fast' : 'video_lite';
+    cost = AI_CREDIT_COSTS[kind];
+    cfg = platformVideoConfig(quality === 'fast' ? 'fast' : 'lite');
+    if (!cfg) {
+      const err = new Error('IA da plataforma não configurada (GEMINI_API_KEY) e nenhum provedor de vídeo BYOK conectado — nenhum crédito foi debitado. Conecte sua chave de vídeo na seção IA dos grupos ou aguarde a plataforma ligar a chave.');
+      err.code = 'platform_ai_not_configured';
+      throw err;
+    }
+    reservation = await reserveAiCredits(tenantId, plan || await tenantPlanId(tenantId),
+      kind, 'video:' + tenantId + ':' + crypto.randomUUID());
+  } else if (!cfg) {
+    const err = new Error('Nenhum provedor de vídeo conectado: conecte sua chave de vídeo (Gemini/Veo ou compatível) na seção IA dos grupos, em "Sua IA (BYOK)", ou gere com créditos da plataforma. A imagem com máscara funciona sem isso.');
     err.code = 'video_not_connected';
     throw err;
   }
-  const media = await insertMedia({
-    tenant_id: tenantId, ad_id: ad.id, product_id: productId || null, kind: 'video',
-    mime_type: 'video/mp4', duration_seconds: duration,
-    aspect: aspect === 'square' ? '1:1' : '9:16', status: 'generating',
-    provider: cfg.provider, prompt,
-  });
+  let media;
+  try {
+    media = await insertMedia({
+      tenant_id: tenantId, ad_id: ad.id, product_id: productId || null, kind: 'video',
+      mime_type: 'video/mp4', duration_seconds: duration,
+      aspect: aspect === 'square' ? '1:1' : '9:16', status: 'generating',
+      provider: cfg.provider, prompt,
+      credit_reservation_id: reservation ? reservation.id : null,
+      credit_cost: cost, funding: useCredits ? 'credits' : 'byok',
+    });
+  } catch (e) {
+    if (reservation) await releaseAiCredits(reservation.id);
+    throw e;
+  }
   runVideoJob(media.id).catch(() => {});
   return media;
 }
@@ -1530,6 +1607,572 @@ async function createProductPaymentLink({ tenantId, tenantName, plan, ad, produc
   };
 }
 
+// ---------- Pacote Produto: afiliado, créditos, e-mail ----------
+// E-mail via SMTP nativo (sem dependência): STARTTLS na 587, TLS direto na
+// 465, AUTH LOGIN quando há usuário/senha. Sem SMTP, erro honesto.
+function smtpConfiguredError() {
+  const err = new Error('Envio de e-mail não configurado no servidor (SMTP_HOST/SMTP_FROM) — nenhum e-mail foi enviado.');
+  err.code = 'smtp_not_configured';
+  return err;
+}
+function sendEmail({ to, subject, text }) {
+  if (!smtpConfigured()) return Promise.reject(smtpConfiguredError());
+  return new Promise((resolve, reject) => {
+    let socket = null;
+    let buffer = '';
+    let stage = 'greeting';
+    let settled = false;
+    const fail = (e) => {
+      if (settled) return; settled = true;
+      try { if (socket) socket.destroy(); } catch (_) {}
+      reject(e instanceof Error ? e : new Error(String(e)));
+    };
+    const done = () => {
+      if (settled) return; settled = true;
+      try { socket.end('QUIT\r\n'); } catch (_) {}
+      resolve(true);
+    };
+    const timer = setTimeout(() => fail(new Error('Tempo esgotado ao enviar e-mail (SMTP)')), 30000);
+    const finish = (fn) => (v) => { clearTimeout(timer); fn(v); };
+    const onData = (chunk) => {
+      buffer += chunk.toString('utf8');
+      let idx;
+      while ((idx = buffer.indexOf('\r\n')) >= 0) {
+        const line = buffer.slice(0, idx); buffer = buffer.slice(idx + 2);
+        if (/^\d{3}-/.test(line)) continue; // resposta multilinha
+        const code = Number(line.slice(0, 3));
+        try { step(code, line); } catch (e) { clearTimeout(timer); fail(e); return; }
+        if (settled) return;
+      }
+    };
+    const send = (line) => socket.write(line + '\r\n');
+    const expect = (code, want, label) => {
+      if (code !== want) throw new Error('SMTP recusou (' + label + ', código ' + code + ')');
+    };
+    function step(code, line) {
+      if (stage === 'greeting') { expect(code, 220, 'conexão'); stage = 'ehlo'; send('EHLO multidivulgadora'); }
+      else if (stage === 'ehlo') {
+        expect(code, 250, 'EHLO');
+        if (!SMTP_SECURE && stage !== 'ehlo2') {
+          stage = 'starttls'; send('STARTTLS');
+        } else if (SMTP_USER) { stage = 'auth'; send('AUTH LOGIN'); }
+        else { stage = 'mail'; send('MAIL FROM:<' + SMTP_FROM + '>'); }
+      } else if (stage === 'starttls') {
+        expect(code, 220, 'STARTTLS');
+        socket.removeListener('data', onData);
+        const plain = socket;
+        socket = tls.connect({ socket: plain, servername: SMTP_HOST }, () => {
+          socket.on('data', onData);
+          stage = 'ehlo2'; send('EHLO multidivulgadora');
+        });
+        socket.on('error', (e) => { clearTimeout(timer); fail(e); });
+      } else if (stage === 'ehlo2') {
+        expect(code, 250, 'EHLO');
+        if (SMTP_USER) { stage = 'auth'; send('AUTH LOGIN'); }
+        else { stage = 'mail'; send('MAIL FROM:<' + SMTP_FROM + '>'); }
+      } else if (stage === 'auth') {
+        expect(code, 334, 'AUTH'); stage = 'auth-user';
+        send(Buffer.from(SMTP_USER).toString('base64'));
+      } else if (stage === 'auth-user') {
+        expect(code, 334, 'usuário SMTP'); stage = 'auth-pass';
+        send(Buffer.from(SMTP_PASS).toString('base64'));
+      } else if (stage === 'auth-pass') {
+        expect(code, 235, 'senha SMTP'); stage = 'mail';
+        send('MAIL FROM:<' + SMTP_FROM + '>');
+      } else if (stage === 'mail') {
+        expect(code, 250, 'MAIL FROM'); stage = 'rcpt';
+        send('RCPT TO:<' + to + '>');
+      } else if (stage === 'rcpt') {
+        expect(code, 250, 'RCPT TO'); stage = 'data'; send('DATA');
+      } else if (stage === 'data') {
+        expect(code, 354, 'DATA'); stage = 'body';
+        const safeSubject = String(subject || '').replace(/[\r\n]+/g, ' ').slice(0, 200);
+        const body = String(text || '').replace(/\r?\n/g, '\r\n').replace(/^\./gm, '..');
+        socket.write('From: ' + SMTP_FROM + '\r\nTo: ' + to + '\r\nSubject: ' + safeSubject
+          + '\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n' + body + '\r\n.\r\n');
+      } else if (stage === 'body') {
+        expect(code, 250, 'envio'); finish(done)();
+      }
+    }
+    const connectOpts = { host: SMTP_HOST, port: SMTP_PORT };
+    socket = SMTP_SECURE
+      ? tls.connect(Object.assign({ servername: SMTP_HOST }, connectOpts))
+      : net.connect(connectOpts);
+    socket.setTimeout(30000, () => fail(new Error('Tempo esgotado ao enviar e-mail (SMTP)')));
+    socket.on('data', onData);
+    socket.on('error', (e) => { clearTimeout(timer); fail(e); });
+  });
+}
+
+// Tokens de uso único: só o hash fica no banco.
+function tokenHash(token) {
+  return crypto.createHash('sha256').update(String(token)).digest('hex');
+}
+async function createAuthToken({ purpose, tenantId, userId, affiliateId, ttlMs }) {
+  await ensureProductSchema();
+  const token = crypto.randomBytes(32).toString('hex');
+  await query(
+    'INSERT INTO auth_tokens (purpose, tenant_id, user_id, affiliate_id, token_hash, expires_at) VALUES ($1,$2,$3,$4,$5,$6)',
+    [purpose, tenantId || null, userId || null, affiliateId || null, tokenHash(token),
+     new Date(Date.now() + ttlMs)]);
+  return token;
+}
+async function peekAuthToken(purpose, token) {
+  if (!token || typeof token !== 'string' || token.length < 32) return null;
+  await ensureProductSchema();
+  const r = await query(
+    'SELECT * FROM auth_tokens WHERE purpose=$1 AND token_hash=$2 AND used_at IS NULL AND expires_at > now()',
+    [purpose, tokenHash(token)]);
+  return r.rows[0] || null;
+}
+async function consumeAuthToken(id) {
+  const r = await query(
+    'UPDATE auth_tokens SET used_at=now() WHERE id=$1 AND used_at IS NULL RETURNING id', [id]);
+  return r.rows.length > 0;
+}
+
+// Sessão do afiliado (cookie próprio, separada da do lojista).
+async function createAffiliateSession(affiliateId, tenantId) {
+  const token = crypto.randomBytes(32).toString('hex');
+  const expires = new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000);
+  await query(
+    'INSERT INTO affiliate_sessions (token_hash, affiliate_id, tenant_id, expires_at) VALUES ($1,$2,$3,$4)',
+    [tokenHash(token), affiliateId, tenantId, expires]);
+  return token;
+}
+async function getAffiliateSession(req) {
+  const token = parseCookies(req).affiliate_session;
+  if (!token) return null;
+  await ensureProductSchema();
+  const r = await query(
+    `SELECT a.id AS affiliate_id, a.tenant_id, a.name, a.email, a.whatsapp,
+            a.commission_pct, a.status, a.group_number, a.group_label,
+            a.entry_fee_amount_cents, a.entry_fee_paid_at,
+            t.name AS tenant_name, t.slug AS tenant_slug,
+            t.affiliate_entry_fee_enabled, t.affiliate_entry_fee_cents
+       FROM affiliate_sessions s
+       JOIN affiliates a ON a.id=s.affiliate_id AND a.tenant_id=s.tenant_id
+       JOIN tenants t ON t.id=s.tenant_id
+      WHERE s.token_hash=$1 AND s.expires_at > now()`,
+    [tokenHash(token)]);
+  if (!r.rows.length) return null;
+  const row = r.rows[0];
+  return {
+    affiliateId: row.affiliate_id, tenantId: row.tenant_id,
+    affiliate: row, csrf: csrfTokenFor('aff:' + token),
+  };
+}
+function affiliateEntryFee(row) {
+  const amount = row.entry_fee_amount_cents !== null && row.entry_fee_amount_cents !== undefined
+    ? Number(row.entry_fee_amount_cents)
+    : (row.affiliate_entry_fee_enabled ? Number(row.affiliate_entry_fee_cents || 0) : 0);
+  return {
+    required: amount > 0 && !row.entry_fee_paid_at,
+    amount_cents: amount,
+    paid_at: row.entry_fee_paid_at || null,
+  };
+}
+async function affiliateDashboard(affiliateId, tenantId) {
+  const r = await query(
+    `SELECT a.*, ${AFFILIATE_TOTALS_SQL} FROM affiliates a WHERE a.id=$1 AND a.tenant_id=$2`,
+    [affiliateId, tenantId]);
+  if (!r.rows.length) return null;
+  const row = r.rows[0];
+  const mix = await query(
+    `SELECT COALESCE(s.product_title,'') AS product_title, s.marketplace, count(*)::int AS sales_count,
+            COALESCE(sum(s.sale_amount_cents),0)::bigint AS total_sold_cents,
+            COALESCE(sum(s.commission_cents),0)::bigint AS commission_cents
+       FROM affiliate_sales s
+      WHERE s.affiliate_id=$1 AND s.tenant_id=$2 AND s.status<>'cancelled'
+      GROUP BY s.product_title, s.marketplace
+      ORDER BY sales_count DESC, total_sold_cents DESC`,
+    [affiliateId, tenantId]);
+  const sales = await query(
+    `SELECT id, product_title, marketplace, sale_amount_cents, commission_pct,
+            commission_cents, status, sold_at
+       FROM affiliate_sales WHERE affiliate_id=$1 AND tenant_id=$2
+      ORDER BY sold_at DESC, id DESC LIMIT 50`,
+    [affiliateId, tenantId]);
+  const payouts = await query(
+    `SELECT id, amount_cents, method, note, paid_at FROM affiliate_payouts
+      WHERE affiliate_id=$1 AND tenant_id=$2 ORDER BY paid_at DESC, id DESC LIMIT 50`,
+    [affiliateId, tenantId]);
+  const tenant = await query(
+    `SELECT name, slug, affiliate_entry_fee_enabled, affiliate_entry_fee_cents
+       FROM tenants WHERE id=$1`, [tenantId]);
+  const t = tenant.rows[0] || {};
+  const pub = affiliateRow(row);
+  delete pub.password_hash;
+  return {
+    affiliate: pub,
+    store: { name: t.name || null, slug: t.slug || null },
+    entry_fee: affiliateEntryFee(Object.assign({}, row, t)),
+    groups: row.group_number
+      ? [{ group_number: row.group_number, group_label: row.group_label || null }]
+      : [],
+    product_mix: mix.rows.map((m) => Object.assign({}, m, {
+      sales_count: Number(m.sales_count),
+      total_sold_cents: Number(m.total_sold_cents),
+      commission_cents: Number(m.commission_cents),
+    })),
+    sales: sales.rows.map((s) => Object.assign({}, s, {
+      commission_pct: Number(s.commission_pct),
+    })),
+    payouts: payouts.rows,
+  };
+}
+// Cobrança da taxa de entrada: conta Woovi da Multi com split para a
+// subconta do lojista (mesma taxa de plataforma do plano).
+async function createAffiliateEntryCharge(affiliate, tenantName, plan) {
+  const fee = affiliateEntryFee(affiliate);
+  if (!fee.required) {
+    const err = new Error('Nenhuma taxa de entrada pendente para este afiliado.');
+    err.code = 'entry_fee_not_required';
+    throw err;
+  }
+  if (!OPENPIX_APP_ID) {
+    const err = new Error('OpenPix/Woovi da plataforma não configurada (OPENPIX_APP_ID) — nenhuma cobrança foi feita.');
+    err.code = 'openpix_not_configured';
+    throw err;
+  }
+  const account = await ensureSubaccount(affiliate.tenant_id, tenantName);
+  const feePct = platformFeePctFor(plan, account);
+  const feeCents = Math.round(fee.amount_cents * feePct / 100);
+  const sellerCents = fee.amount_cents - feeCents;
+  if (sellerCents <= 0) throw new Error('Taxa de entrada muito baixa para a taxa da plataforma.');
+  const correlationID = 'md-aff-entry-' + affiliate.tenant_id + '-' + crypto.randomUUID();
+  let data;
+  try {
+    data = await wooviRequest('POST', '/api/v1/charge', {
+      correlationID,
+      value: fee.amount_cents,
+      comment: asciiComment('Taxa de entrada afiliado - ' + (tenantName || 'loja')),
+      splits: [{ pixKey: account.pix_key, value: sellerCents, splitType: 'SPLIT_SUB_ACCOUNT' }],
+    });
+  } catch (e) {
+    if (e.woovi) {
+      e.message += ' Se a mensagem for de funcionalidade não habilitada, o split/subconta precisa ser habilitado pelo suporte da Woovi na conta da Multi.';
+    }
+    throw e;
+  }
+  const charge = data && data.charge ? data.charge : null;
+  if (!charge || !charge.paymentLinkUrl) {
+    throw new Error('A Woovi não retornou o link de pagamento — tente novamente.');
+  }
+  const r = await query(
+    `INSERT INTO affiliate_entry_charges
+       (tenant_id, affiliate_id, correlation_id, payment_link_url, br_code,
+        amount_cents, platform_fee_pct, platform_fee_cents, seller_amount_cents, subaccount_pix_key)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+    [affiliate.tenant_id, affiliate.id || affiliate.affiliate_id, correlationID,
+     charge.paymentLinkUrl, charge.brCode || null, fee.amount_cents, feePct,
+     feeCents, sellerCents, account.pix_key]);
+  return {
+    charge: r.rows[0],
+    payment_link_url: charge.paymentLinkUrl,
+    br_code: charge.brCode || null,
+    qr_code_image: await qrFromBrCode(charge.brCode) || await qrImageDataUri(charge.qrCodeImage),
+    amount_cents: fee.amount_cents,
+    seller_amount_cents: sellerCents,
+    platform_fee_cents: feeCents,
+    note: 'Taxa de entrada processada pela Multi (conta Woovi da plataforma) com split: '
+      + brlText(sellerCents) + ' para a subconta da loja. O afiliado é ativado '
+      + 'automaticamente quando o Pix é confirmado.',
+  };
+}
+
+// ---------- Créditos de IA por plano ----------
+// Desenho aprovado (13/12/2026): imagem 5, vídeo lite 50, vídeo fast 100;
+// incluídos/mês Free 25 (uma vez), Iniciante 200, Pro 500, Creators 1000,
+// Empresarial 2500; pacotes 500/1500/5000 com validade de 90 dias.
+// Débito só no sucesso: reserva antes, commit depois, falha libera.
+// BYOK não debita crédito.
+const AI_CREDIT_COSTS = { image: 5, video_lite: 50, video_fast: 100 };
+const AI_INCLUDED_CREDITS = { free: 25, ini: 200, pro: 500, cre: 1000, emp: 2500 };
+const AI_CREDIT_PACKS = {
+  pack500: { id: 'pack500', credits: 500, brl_cents: 4990, usd_cents: 990 },
+  pack1500: { id: 'pack1500', credits: 1500, brl_cents: 11990, usd_cents: 2490 },
+  pack5000: { id: 'pack5000', credits: 5000, brl_cents: 34990, usd_cents: 6990 },
+};
+function creditPeriod(now) {
+  const d = now || new Date();
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit',
+  }).formatToParts(d);
+  const y = parts.find((x) => x.type === 'year').value;
+  const m = parts.find((x) => x.type === 'month').value;
+  return y + '-' + m;
+}
+function periodEnd(period) {
+  const [y, m] = period.split('-').map(Number);
+  return new Date(Date.UTC(m === 12 ? y + 1 : y, m === 12 ? 0 : m, 1, 3, 0, 0));
+}
+async function creditBalanceRaw(client, tenantId) {
+  const r = await client.query(
+    `SELECT COALESCE(sum(remaining),0)::bigint AS total,
+            COALESCE(sum(remaining) FILTER (WHERE source='included'),0)::bigint AS included,
+            COALESCE(sum(remaining) FILTER (WHERE source='purchased'),0)::bigint AS purchased
+       FROM ai_credit_lots
+      WHERE tenant_id=$1 AND remaining > 0
+        AND (expires_at IS NULL OR expires_at > now())`,
+    [tenantId]);
+  const res = await client.query(
+    `SELECT COALESCE(sum(credits),0)::bigint AS reserved
+       FROM ai_credit_reservations
+      WHERE tenant_id=$1 AND status='reserved' AND expires_at > now()`,
+    [tenantId]);
+  const total = Number(r.rows[0].total);
+  const reserved = Number(res.rows[0].reserved);
+  return {
+    balance: total,
+    included_balance: Number(r.rows[0].included),
+    purchased_balance: Number(r.rows[0].purchased),
+    reserved,
+    available: Math.max(0, total - reserved),
+  };
+}
+async function grantIncludedCredits(client, tenantId, plan) {
+  await client.query(
+    'INSERT INTO ai_credit_accounts (tenant_id) VALUES ($1) ON CONFLICT (tenant_id) DO NOTHING',
+    [tenantId]);
+  const accR = await client.query(
+    'SELECT * FROM ai_credit_accounts WHERE tenant_id=$1 FOR UPDATE', [tenantId]);
+  const acc = accR.rows[0];
+  const allowance = AI_INCLUDED_CREDITS[plan] !== undefined ? AI_INCLUDED_CREDITS[plan] : 25;
+  if (plan === 'free') {
+    if (!acc.free_granted) {
+      const reference = 'included:free-once:' + tenantId;
+      const ins = await client.query(
+        `INSERT INTO ai_credit_lots (tenant_id, source, amount, remaining, period, reference, expires_at)
+         VALUES ($1,'included',$2,$2,'free-once',$3,NULL)
+         ON CONFLICT (reference) DO NOTHING RETURNING id`,
+        [tenantId, allowance, reference]);
+      await client.query(
+        'UPDATE ai_credit_accounts SET free_granted=true, updated_at=now() WHERE tenant_id=$1',
+        [tenantId]);
+      if (ins.rows.length) {
+        const bal = await creditBalanceRaw(client, tenantId);
+        await client.query(
+          `INSERT INTO ai_credit_ledger (tenant_id, kind, credits, balance_after, description, reference)
+           VALUES ($1,'included_grant',$2,$3,$4,$5) ON CONFLICT (reference) DO NOTHING`,
+          [tenantId, allowance, bal.balance,
+           'Créditos incluídos do plano Free (única vez)', 'ledger:' + reference]);
+      }
+    }
+    return;
+  }
+  const period = creditPeriod();
+  let granted = acc.included_period === period ? Number(acc.included_granted || 0) : 0;
+  if (acc.included_period !== period) {
+    // Incluídos não acumulam: o lote do mês anterior expira na virada.
+    await client.query(
+      `UPDATE ai_credit_lots SET remaining=0
+        WHERE tenant_id=$1 AND source='included' AND period IS DISTINCT FROM $2
+          AND period <> 'free-once' AND remaining > 0`,
+      [tenantId, period]);
+  }
+  if (granted < allowance) {
+    const topUp = allowance - granted;
+    const reference = 'included:' + period + ':' + plan + ':' + tenantId;
+    const ins = await client.query(
+      `INSERT INTO ai_credit_lots (tenant_id, source, amount, remaining, period, reference, expires_at)
+       VALUES ($1,'included',$2,$2,$3,$4,$5)
+       ON CONFLICT (reference) DO NOTHING RETURNING id`,
+      [tenantId, topUp, period, reference, periodEnd(period)]);
+    granted = allowance;
+    if (ins.rows.length) {
+      const bal = await creditBalanceRaw(client, tenantId);
+      await client.query(
+        `INSERT INTO ai_credit_ledger (tenant_id, kind, credits, balance_after, description, reference)
+         VALUES ($1,'included_grant',$2,$3,$4,$5) ON CONFLICT (reference) DO NOTHING`,
+        [tenantId, topUp, bal.balance,
+         'Créditos incluídos do plano (' + period + ')', 'ledger:' + reference]);
+    }
+  }
+  await client.query(
+    'UPDATE ai_credit_accounts SET included_period=$1, included_granted=$2, updated_at=now() WHERE tenant_id=$3',
+    [period, granted, tenantId]);
+}
+async function tenantPlanId(tenantId, sessionPlan) {
+  if (sessionPlan && PLANS[sessionPlan]) return sessionPlan;
+  const r = await query('SELECT plan FROM tenants WHERE id=$1', [tenantId]);
+  return r.rows.length && PLANS[r.rows[0].plan] ? r.rows[0].plan : 'free';
+}
+async function aiCreditsStatus(tenantId, plan) {
+  await ensureProductSchema();
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await grantIncludedCredits(client, tenantId, plan);
+    const bal = await creditBalanceRaw(client, tenantId);
+    await client.query('COMMIT');
+    return Object.assign({
+      plan,
+      included_monthly: AI_INCLUDED_CREDITS[plan],
+      costs: AI_CREDIT_COSTS,
+      packs: Object.values(AI_CREDIT_PACKS),
+      platform_ai_configured: !!GEMINI_API_KEY,
+      byok_no_debit: true,
+    }, bal);
+  } catch (e) {
+    try { await client.query('ROLLBACK'); } catch (_) {}
+    throw e;
+  } finally { client.release(); }
+}
+async function reserveAiCredits(tenantId, plan, kind, reference) {
+  const cost = AI_CREDIT_COSTS[kind];
+  if (!cost) throw new Error('Tipo de geração inválido para créditos');
+  if (!GEMINI_API_KEY) {
+    const err = new Error('IA da plataforma não configurada (GEMINI_API_KEY) — nenhum crédito foi debitado. Conecte sua própria IA (BYOK) ou aguarde a plataforma ligar a chave.');
+    err.code = 'platform_ai_not_configured';
+    throw err;
+  }
+  await ensureProductSchema();
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await grantIncludedCredits(client, tenantId, plan);
+    const existing = await client.query(
+      'SELECT * FROM ai_credit_reservations WHERE reference=$1 FOR UPDATE', [reference]);
+    if (existing.rows.length) {
+      await client.query('COMMIT');
+      return existing.rows[0];
+    }
+    const bal = await creditBalanceRaw(client, tenantId);
+    if (bal.available < cost) {
+      await client.query('ROLLBACK');
+      const err = new Error('Créditos de IA insuficientes: esta geração custa ' + cost
+        + ' créditos e o saldo disponível é ' + bal.available
+        + '. Compre um pacote ou conecte sua própria IA (BYOK).');
+      err.code = 'insufficient_credits';
+      err.cost = cost; err.available = bal.available;
+      throw err;
+    }
+    const r = await client.query(
+      `INSERT INTO ai_credit_reservations (tenant_id, credits, kind, reference, expires_at)
+       VALUES ($1,$2,$3,$4,$5) RETURNING *`,
+      [tenantId, cost, kind, reference, new Date(Date.now() + 60 * 60 * 1000)]);
+    await client.query('COMMIT');
+    return r.rows[0];
+  } catch (e) {
+    try { await client.query('ROLLBACK'); } catch (_) {}
+    throw e;
+  } finally { client.release(); }
+}
+async function commitAiCredits(reservationId, description) {
+  if (!reservationId) return null;
+  await ensureProductSchema();
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const rr = await client.query(
+      'SELECT * FROM ai_credit_reservations WHERE id=$1 FOR UPDATE', [reservationId]);
+    if (!rr.rows.length || rr.rows[0].status !== 'reserved') {
+      await client.query('COMMIT');
+      return rr.rows[0] || null;
+    }
+    const reservation = rr.rows[0];
+    let left = Number(reservation.credits);
+    const lots = await client.query(
+      `SELECT id, remaining FROM ai_credit_lots
+        WHERE tenant_id=$1 AND remaining > 0
+          AND (expires_at IS NULL OR expires_at > now())
+        ORDER BY expires_at ASC NULLS LAST, id ASC FOR UPDATE`,
+      [reservation.tenant_id]);
+    for (const lot of lots.rows) {
+      if (left <= 0) break;
+      const take = Math.min(left, Number(lot.remaining));
+      await client.query(
+        'UPDATE ai_credit_lots SET remaining=remaining-$1 WHERE id=$2', [take, lot.id]);
+      left -= take;
+    }
+    if (left > 0) {
+      await client.query('ROLLBACK');
+      const err = new Error('Saldo de créditos insuficiente para concluir o débito.');
+      err.code = 'insufficient_credits';
+      throw err;
+    }
+    await client.query(
+      "UPDATE ai_credit_reservations SET status='committed', updated_at=now() WHERE id=$1",
+      [reservationId]);
+    const bal = await creditBalanceRaw(client, reservation.tenant_id);
+    await client.query(
+      `INSERT INTO ai_credit_ledger (tenant_id, kind, credits, balance_after, description, reference)
+       VALUES ($1,'debit',$2,$3,$4,$5) ON CONFLICT (reference) DO NOTHING`,
+      [reservation.tenant_id, -Number(reservation.credits), bal.balance,
+       description || ('Geração de IA (' + reservation.kind + ')'),
+       'debit:' + reservation.reference]);
+    await client.query('COMMIT');
+    return reservation;
+  } catch (e) {
+    try { await client.query('ROLLBACK'); } catch (_) {}
+    throw e;
+  } finally { client.release(); }
+}
+async function releaseAiCredits(reservationId) {
+  if (!reservationId) return;
+  try {
+    await ensureProductSchema();
+    await query(
+      "UPDATE ai_credit_reservations SET status='released', updated_at=now() WHERE id=$1 AND status='reserved'",
+      [reservationId]);
+  } catch (_) { /* reserva expira sozinha */ }
+}
+async function creditAiPurchase(purchase) {
+  await ensureProductSchema();
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const cur = await client.query(
+      'SELECT * FROM ai_credit_purchases WHERE id=$1 FOR UPDATE', [purchase.id]);
+    if (!cur.rows.length) { await client.query('ROLLBACK'); return null; }
+    const row = cur.rows[0];
+    if (row.status === 'paid') { await client.query('COMMIT'); return row; }
+    await client.query(
+      "UPDATE ai_credit_purchases SET status='paid', paid_at=COALESCE(paid_at, now()), updated_at=now() WHERE id=$1",
+      [row.id]);
+    const reference = 'purchase:' + row.provider + ':' + row.external_id;
+    const ins = await client.query(
+      `INSERT INTO ai_credit_lots (tenant_id, source, amount, remaining, period, reference, expires_at)
+       VALUES ($1,'purchased',$2,$2,NULL,$3,$4)
+       ON CONFLICT (reference) DO NOTHING RETURNING id`,
+      [row.tenant_id, row.credits, reference,
+       new Date(Date.now() + 90 * 24 * 60 * 60 * 1000)]);
+    if (ins.rows.length) {
+      const bal = await creditBalanceRaw(client, row.tenant_id);
+      await client.query(
+        `INSERT INTO ai_credit_ledger (tenant_id, kind, credits, balance_after, description, reference)
+         VALUES ($1,'purchase',$2,$3,$4,$5) ON CONFLICT (reference) DO NOTHING`,
+        [row.tenant_id, row.credits, bal.balance,
+         'Compra de pacote de créditos (' + row.credits + ')', 'ledger:' + reference]);
+    }
+    await client.query('COMMIT');
+    return row;
+  } catch (e) {
+    try { await client.query('ROLLBACK'); } catch (_) {}
+    throw e;
+  } finally { client.release(); }
+}
+function platformAiConn() {
+  if (!GEMINI_API_KEY) return null;
+  return {
+    conn: {
+      provider: 'gemini', model: GEMINI_MODEL, vision_model: GEMINI_VISION_MODEL,
+      base_url: GEMINI_BASE_URL,
+    },
+    apiKey: GEMINI_API_KEY,
+  };
+}
+function platformVideoConfig(quality) {
+  if (!GEMINI_API_KEY) return null;
+  return {
+    provider: 'gemini-veo', apiKey: GEMINI_API_KEY,
+    model: quality === 'fast' ? GEMINI_VIDEO_MODEL_FAST : GEMINI_VIDEO_MODEL_LITE,
+    baseUrl: GEMINI_VIDEO_BASE_URL,
+  };
+}
+
+
 const AI_GROUP_COLS = 'id, connection_id, name, group_jid, niche, member_count, ai_posts_enabled, ai_replies_enabled, ai_moderation_enabled, ai_instructions, ai_forbidden_words, ai_moderation_action, ai_reply_cooldown_minutes';
 function forbiddenWords(group) {
   return String(group.ai_forbidden_words || '').split(/[,\n;]+/).map((w) => w.trim().toLowerCase()).filter(Boolean).slice(0, 100);
@@ -1716,7 +2359,7 @@ async function handle(req, res) {
   const ip = clientIp(req);
   if (p.startsWith('/auth/') && rateLimited(req, res, 'auth:' + ip, 10, 60 * 1000)) return;
   if (p === '/api/leads' && method === 'POST' && rateLimited(req, res, 'leads:' + ip, 10, 60 * 1000)) return;
-  if ((p === '/api/auth/register' || p === '/api/auth/login') && method === 'POST' && rateLimited(req, res, 'auth:' + ip, 10, 60 * 1000)) return;
+  if ((p === '/api/auth/register' || p === '/api/auth/login' || p === '/api/auth/forgot-password' || p === '/api/auth/reset-password' || p === '/api/affiliate-auth/login' || p === '/api/affiliate-auth/accept-invite') && method === 'POST' && rateLimited(req, res, 'auth:' + ip, 10, 60 * 1000)) return;
 
   // --- Saúde (pública, funciona sem banco) ---
   if (p === '/api/health' && method === 'GET') {
@@ -1881,6 +2524,224 @@ async function handle(req, res) {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Set-Cookie': cookieHeader('session', '', req, 0, '/') });
     return res.end(JSON.stringify({ logged_out: true }));
   }
+  // --- Config pública de autenticação (botão Google só quando ligado) ---
+  if (p === '/api/auth/config' && method === 'GET') {
+    return send(res, 200, {
+      google_configured: googleConfigured(),
+      email_configured: smtpConfigured(),
+      password_login: true,
+    });
+  }
+  // --- Recuperação de senha: token de uso único, validade de 1 hora ---
+  // Sem SMTP: erro honesto, nenhum token é criado nem exposto. Com SMTP,
+  // a resposta é sempre a mesma (não revela se o e-mail existe).
+  if (p === '/api/auth/forgot-password' && method === 'POST') {
+    if (!requireDb(res)) return;
+    try {
+      if (!smtpConfigured()) {
+        return send(res, 503, {
+          error: 'Recuperação de senha por e-mail ainda não configurada no servidor (SMTP) — nenhum e-mail foi enviado. Fale com o suporte da Multi.',
+          code: 'smtp_not_configured',
+        });
+      }
+      const body = await readJson(req, 256 * 1024);
+      const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+      if (!validEmail(email)) return send(res, 400, { error: 'Informe um e-mail válido' });
+      await ensurePasswordColumn();
+      const r = await query('SELECT id, tenant_id, name FROM users WHERE lower(email)=$1', [email]);
+      if (r.rows.length) {
+        const user = r.rows[0];
+        const token = await createAuthToken({
+          purpose: 'password_reset', tenantId: user.tenant_id, userId: user.id,
+          ttlMs: 60 * 60 * 1000,
+        });
+        const link = publicBaseUrl(req) + '/login.html?reset_token=' + token;
+        try {
+          await sendEmail({
+            to: email,
+            subject: 'Redefinir sua senha — Multi Divulgadora',
+            text: 'Olá' + (user.name ? ', ' + user.name : '') + '!\n\n'
+              + 'Recebemos um pedido para redefinir a senha da sua conta.\n'
+              + 'Abra o link abaixo em até 1 hora e escolha uma nova senha:\n\n'
+              + link + '\n\nSe não foi você, ignore este e-mail — sua senha continua a mesma.',
+          });
+        } catch (e) {
+          console.error('[auth] envio do e-mail de recuperação falhou:', e.message);
+          return send(res, 502, { error: 'Não foi possível enviar o e-mail de recuperação agora — tente novamente em instantes.' });
+        }
+      }
+      return send(res, 200, {
+        ok: true,
+        note: 'Se este e-mail tiver conta, enviamos um link de redefinição válido por 1 hora.',
+      });
+    } catch (e) { return serverError(res, e); }
+  }
+  if (p === '/api/auth/reset-password' && method === 'POST') {
+    if (!requireDb(res)) return;
+    try {
+      const body = await readJson(req, 256 * 1024);
+      const password = typeof body.password === 'string' ? body.password : '';
+      if (password.length < 8 || password.length > 200) {
+        return send(res, 400, { error: 'A senha precisa ter pelo menos 8 caracteres' });
+      }
+      const tokenRow = await peekAuthToken('password_reset', body.token);
+      if (!tokenRow || !tokenRow.user_id) {
+        return send(res, 400, { error: 'Link inválido ou expirado — peça um novo link de recuperação.' });
+      }
+      await ensurePasswordColumn();
+      const passwordHash = await hashPassword(password);
+      if (!(await consumeAuthToken(tokenRow.id))) {
+        return send(res, 400, { error: 'Link já utilizado — peça um novo link de recuperação.' });
+      }
+      await query('UPDATE users SET password_hash=$1 WHERE id=$2', [passwordHash, tokenRow.user_id]);
+      // Derruba sessões antigas: quem tinha a senha antiga perde o acesso.
+      await query('DELETE FROM sessions WHERE user_id=$1', [tokenRow.user_id]);
+      return send(res, 200, { ok: true, redirect: '/login.html' });
+    } catch (e) { return serverError(res, e); }
+  }
+
+  // --- Afiliado: convite, login e área própria (sessão separada) ---
+  const inviteMatch = p.match(/^\/api\/affiliate-invite\/([a-f0-9]{64})$/);
+  if (inviteMatch && method === 'GET') {
+    if (!requireDb(res)) return;
+    try {
+      const tokenRow = await peekAuthToken('affiliate_invite', inviteMatch[1]);
+      if (!tokenRow || !tokenRow.affiliate_id) {
+        return send(res, 404, { error: 'Convite inválido ou expirado — peça um novo convite ao lojista.' });
+      }
+      const r = await query(
+        `SELECT a.name, a.email, a.commission_pct, a.group_number, a.status,
+                a.entry_fee_amount_cents, a.entry_fee_paid_at,
+                t.name AS tenant_name, t.affiliate_entry_fee_enabled,
+                t.affiliate_entry_fee_cents
+           FROM affiliates a JOIN tenants t ON t.id=a.tenant_id
+          WHERE a.id=$1 AND a.tenant_id=$2`,
+        [tokenRow.affiliate_id, tokenRow.tenant_id]);
+      if (!r.rows.length) return send(res, 404, { error: 'Convite inválido ou expirado.' });
+      const row = r.rows[0];
+      return send(res, 200, {
+        affiliate: {
+          name: row.name, email: row.email,
+          commission_pct: Number(row.commission_pct),
+          group_number: row.group_number, status: row.status,
+        },
+        store: { name: row.tenant_name },
+        entry_fee: affiliateEntryFee(row),
+      });
+    } catch (e) { return serverError(res, e); }
+  }
+  if (p === '/api/affiliate-auth/accept-invite' && method === 'POST') {
+    if (!requireDb(res)) return;
+    try {
+      const body = await readJson(req, 256 * 1024);
+      const password = typeof body.password === 'string' ? body.password : '';
+      if (password.length < 8 || password.length > 200) {
+        return send(res, 400, { error: 'A senha precisa ter pelo menos 8 caracteres' });
+      }
+      const tokenRow = await peekAuthToken('affiliate_invite', body.token);
+      if (!tokenRow || !tokenRow.affiliate_id) {
+        return send(res, 400, { error: 'Convite inválido ou expirado — peça um novo convite ao lojista.' });
+      }
+      const passwordHash = await hashPassword(password);
+      if (!(await consumeAuthToken(tokenRow.id))) {
+        return send(res, 400, { error: 'Convite já utilizado — entre com seu e-mail e senha.' });
+      }
+      await query('UPDATE affiliates SET password_hash=$1 WHERE id=$2 AND tenant_id=$3',
+        [passwordHash, tokenRow.affiliate_id, tokenRow.tenant_id]);
+      const token = await createAffiliateSession(tokenRow.affiliate_id, tokenRow.tenant_id);
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Set-Cookie': cookieHeader('affiliate_session', token, req, SESSION_DAYS * 24 * 60 * 60, '/'),
+      });
+      return res.end(JSON.stringify({ ok: true, redirect: '/afiliado.html' }));
+    } catch (e) { return serverError(res, e); }
+  }
+  if (p === '/api/affiliate-auth/login' && method === 'POST') {
+    if (!requireDb(res)) return;
+    try {
+      await ensureProductSchema();
+      const body = await readJson(req, 256 * 1024);
+      const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+      const password = typeof body.password === 'string' ? body.password : '';
+      if (!validEmail(email) || !password) return send(res, 400, { error: 'Informe e-mail e senha' });
+      const r = await query(
+        `SELECT a.id, a.tenant_id, a.password_hash, a.status, t.name AS tenant_name
+           FROM affiliates a JOIN tenants t ON t.id=a.tenant_id
+          WHERE lower(a.email)=$1 AND a.password_hash IS NOT NULL`,
+        [email]);
+      const matches = [];
+      for (const row of r.rows) {
+        if (await verifyPassword(password, row.password_hash)) matches.push(row);
+      }
+      if (!matches.length) return send(res, 401, { error: 'E-mail ou senha incorretos' });
+      let chosen = matches[0];
+      if (matches.length > 1) {
+        const wanted = Number(body.tenant_id);
+        chosen = matches.find((m) => m.tenant_id === wanted) || null;
+        if (!chosen) {
+          return send(res, 409, {
+            error: 'Este e-mail é afiliado em mais de uma loja — escolha a loja para entrar.',
+            stores: matches.map((m) => ({ tenant_id: m.tenant_id, name: m.tenant_name })),
+          });
+        }
+      }
+      const token = await createAffiliateSession(chosen.id, chosen.tenant_id);
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Set-Cookie': cookieHeader('affiliate_session', token, req, SESSION_DAYS * 24 * 60 * 60, '/'),
+      });
+      return res.end(JSON.stringify({ ok: true, redirect: '/afiliado.html' }));
+    } catch (e) { return serverError(res, e); }
+  }
+  if (p === '/api/affiliate-auth/me' && method === 'GET') {
+    if (!requireDb(res)) return;
+    try {
+      const s = await getAffiliateSession(req);
+      if (!s) return send(res, 401, { error: 'Não autenticado como afiliado' });
+      const dash = await affiliateDashboard(s.affiliateId, s.tenantId);
+      if (!dash) return send(res, 404, { error: 'Afiliado não encontrado' });
+      return send(res, 200, Object.assign({ csrf_token: s.csrf }, dash));
+    } catch (e) { return serverError(res, e); }
+  }
+  if (p === '/api/affiliate-auth/logout' && method === 'POST') {
+    try {
+      const token = parseCookies(req).affiliate_session;
+      if (token && pool) {
+        await ensureProductSchema();
+        await query('DELETE FROM affiliate_sessions WHERE token_hash=$1', [tokenHash(token)]);
+      }
+    } catch (e) { /* logout é idempotente */ }
+    res.writeHead(200, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Set-Cookie': cookieHeader('affiliate_session', '', req, 0, '/'),
+    });
+    return res.end(JSON.stringify({ logged_out: true }));
+  }
+  if (p === '/api/affiliate-auth/entry-fee/checkout' && method === 'POST') {
+    if (!requireDb(res)) return;
+    try {
+      const s = await getAffiliateSession(req);
+      if (!s) return send(res, 401, { error: 'Entre como afiliado para pagar a taxa de entrada' });
+      if (!csrfValid(req, s)) {
+        return send(res, 403, { error: 'Token de segurança inválido — recarregue a página e tente novamente' });
+      }
+      const tenant = await query('SELECT name, plan FROM tenants WHERE id=$1', [s.tenantId]);
+      const affiliate = Object.assign({}, s.affiliate, {
+        id: s.affiliateId, tenant_id: s.tenantId,
+      });
+      try {
+        const out = await createAffiliateEntryCharge(
+          affiliate, tenant.rows[0].name, tenant.rows[0].plan);
+        return send(res, 201, out);
+      } catch (e) {
+        const code = e.code === 'entry_fee_not_required' ? 409
+          : e.code === 'openpix_not_configured' ? 503
+          : e.code === 'pix_key_missing' ? 409 : 502;
+        return send(res, code, { error: e.message, code: e.code || null });
+      }
+    } catch (e) { return serverError(res, e); }
+  }
+
   // --- Vitrine pública (sem sessão) ---
   const vitrineMatch = p.match(/^\/api\/vitrine\/([A-Za-z0-9-]+)$/);
   if (vitrineMatch && method === 'GET') {
@@ -1909,6 +2770,14 @@ async function handle(req, res) {
         event.type === 'checkout.session.async_payment_succeeded';
       if (paid) {
         const meta = obj.metadata || {};
+        if (meta.kind === 'ai_credits') {
+          await ensureProductSchema();
+          const pr = await query(
+            "SELECT * FROM ai_credit_purchases WHERE provider='stripe' AND external_id=$1",
+            [String(obj.id)]);
+          if (pr.rows.length) await creditAiPurchase(pr.rows[0]);
+          return send(res, 200, { received: true });
+        }
         const tenantId = Number(meta.tenant_id || obj.client_reference_id);
         const plan = String(meta.plan || '');
         const period = meta.billing_period === 'annual' ? 'annual' : 'monthly';
@@ -2013,6 +2882,45 @@ async function handle(req, res) {
           }
         }
         return send(res, 200, { received: true });
+      }
+      // Taxa de entrada do afiliado e pacote de créditos: reconhecidos
+      // pelo correlationID antes da cobrança de produto/plano.
+      const earlyCharge = event.charge || (event.pix && event.pix.charge) || {};
+      if (earlyCharge.correlationID
+          && (eventName === 'OPENPIX:CHARGE_COMPLETED' || eventName === 'OPENPIX:CHARGE_EXPIRED'
+            || earlyCharge.status === 'COMPLETED')) {
+        await ensureProductSchema();
+        const entry = await query(
+          'SELECT * FROM affiliate_entry_charges WHERE correlation_id=$1',
+          [String(earlyCharge.correlationID)]);
+        if (entry.rows.length) {
+          const row = entry.rows[0];
+          if (eventName === 'OPENPIX:CHARGE_EXPIRED' && row.status === 'pending') {
+            await query("UPDATE affiliate_entry_charges SET status='expired', updated_at=now() WHERE id=$1", [row.id]);
+          } else if (eventName === 'OPENPIX:CHARGE_COMPLETED' || earlyCharge.status === 'COMPLETED') {
+            await query(
+              "UPDATE affiliate_entry_charges SET status='paid', paid_at=COALESCE(paid_at, now()), updated_at=now() WHERE id=$1",
+              [row.id]);
+            await query(
+              `UPDATE affiliates SET entry_fee_paid_at=COALESCE(entry_fee_paid_at, now()),
+                 status=CASE WHEN status='pending_payment' THEN 'active' ELSE status END
+               WHERE id=$1 AND tenant_id=$2`,
+              [row.affiliate_id, row.tenant_id]);
+          }
+          return send(res, 200, { received: true });
+        }
+        const purchase = await query(
+          "SELECT * FROM ai_credit_purchases WHERE provider='openpix' AND external_id=$1",
+          [String(earlyCharge.correlationID)]);
+        if (purchase.rows.length) {
+          if (eventName === 'OPENPIX:CHARGE_EXPIRED' && purchase.rows[0].status === 'pending') {
+            await query("UPDATE ai_credit_purchases SET status='expired', updated_at=now() WHERE id=$1",
+              [purchase.rows[0].id]);
+          } else if (eventName === 'OPENPIX:CHARGE_COMPLETED' || earlyCharge.status === 'COMPLETED') {
+            await creditAiPurchase(purchase.rows[0]);
+          }
+          return send(res, 200, { received: true });
+        }
       }
       // Cobrança de produto com split (link divulgado nos grupos): reconhece
       // pelo correlationID e registra a venda; com group_number de afiliado,
@@ -2128,7 +3036,7 @@ async function handle(req, res) {
 
   // --- Guarda: /api/* exige sessão, exceto health, plans, POST /api/leads,
   // vitrine pública, /api/auth/me, /api/auth/logout, register e login ---
-  const isPublicApi = p === '/api/health' || p === '/api/plans' || (p === '/api/leads' && method === 'POST') || (vitrineMatch && method === 'GET') || p === '/api/auth/me' || p === '/api/auth/logout' || ((p === '/api/auth/register' || p === '/api/auth/login') && method === 'POST');
+  const isPublicApi = p === '/api/health' || p === '/api/plans' || (p === '/api/leads' && method === 'POST') || (vitrineMatch && method === 'GET') || p === '/api/auth/me' || p === '/api/auth/logout' || p === '/api/auth/config' || ((p === '/api/auth/register' || p === '/api/auth/login' || p === '/api/auth/forgot-password' || p === '/api/auth/reset-password') && method === 'POST') || p.startsWith('/api/affiliate-auth/') || p.startsWith('/api/affiliate-invite/');
   if (p.startsWith('/api/') && !isPublicApi) {
     const s = await requireAuth(req, res);
     if (!s) return;
@@ -2450,6 +3358,125 @@ async function handle(req, res) {
     } catch (e) { return serverError(res, e); }
   }
 
+  // --- Créditos de IA: saldo, extrato e compra de pacotes ---
+  if (p === '/api/ai/credits' && method === 'GET') {
+    if (!requireDb(res)) return;
+    try {
+      const status = await aiCreditsStatus(req.session.tenantId, req.session.tenant.plan);
+      const ledger = await query(
+        `SELECT id, kind, credits, balance_after, description, created_at
+           FROM ai_credit_ledger WHERE tenant_id=$1
+          ORDER BY created_at DESC, id DESC LIMIT 50`,
+        [req.session.tenantId]);
+      const lots = await query(
+        `SELECT source, remaining, period, expires_at FROM ai_credit_lots
+          WHERE tenant_id=$1 AND remaining > 0
+            AND (expires_at IS NULL OR expires_at > now())
+          ORDER BY expires_at ASC NULLS LAST, id ASC`,
+        [req.session.tenantId]);
+      return send(res, 200, Object.assign({}, status, {
+        ledger: ledger.rows, lots: lots.rows,
+        note: status.platform_ai_configured
+          ? 'Geração com a IA da plataforma debita créditos só no sucesso. Com sua própria IA (BYOK), nenhum crédito é debitado.'
+          : 'A IA da plataforma ainda não está configurada (GEMINI_API_KEY): os créditos aparecem aqui, mas a geração por créditos só funciona quando a chave for ligada. BYOK continua funcionando sem debitar créditos.',
+      }));
+    } catch (e) { return serverError(res, e); }
+  }
+  if (p === '/api/ai/credits/purchase' && method === 'POST') {
+    if (!requireDb(res)) return;
+    if (req.session.role !== 'owner' && !req.session.is_admin) {
+      return send(res, 403, { error: 'Só o dono da conta pode comprar créditos' });
+    }
+    try {
+      await ensureProductSchema();
+      const body = await readJson(req, 256 * 1024);
+      const pack = AI_CREDIT_PACKS[String(body.pack || '')];
+      if (!pack) return send(res, 400, { error: 'Pacote inválido (pack500, pack1500 ou pack5000)' });
+      const provider = body.provider === 'stripe' ? 'stripe' : 'openpix';
+      const lang = ['pt', 'en', 'es'].includes(body.lang) ? body.lang : null;
+      const region = regionOf(req, lang);
+      if (provider === 'stripe') {
+        if (!STRIPE_SECRET_KEY) {
+          return send(res, 503, { error: 'Pagamento com cartão não configurado (STRIPE_SECRET_KEY) — nenhuma cobrança foi feita.' });
+        }
+        const currency = region.currency;
+        const amount = currency === 'USD' ? pack.usd_cents : pack.brl_cents;
+        const base = publicBaseUrl(req);
+        const form = new URLSearchParams({
+          mode: 'payment',
+          success_url: base + '/app.html?credits=success#ia',
+          cancel_url: base + '/app.html?credits=cancelled#ia',
+          client_reference_id: String(req.session.tenantId),
+          'metadata[kind]': 'ai_credits',
+          'metadata[tenant_id]': String(req.session.tenantId),
+          'metadata[pack]': pack.id,
+          'metadata[credits]': String(pack.credits),
+          'line_items[0][quantity]': '1',
+          'line_items[0][price_data][currency]': currency.toLowerCase(),
+          'line_items[0][price_data][unit_amount]': String(amount),
+          'line_items[0][price_data][product_data][name]':
+            region.brand + ' — ' + pack.credits + ' créditos de IA',
+        });
+        const r = await fetch('https://api.stripe.com/v1/checkout/sessions', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + STRIPE_SECRET_KEY, 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: form.toString(),
+        });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok || !data.url) {
+          console.error('[stripe] compra de créditos falhou:', r.status,
+            data && data.error && data.error.message);
+          return send(res, 502, { error: 'Não foi possível criar o checkout no Stripe — tente novamente.' });
+        }
+        await query(
+          `INSERT INTO ai_credit_purchases
+             (tenant_id, provider, external_id, pack, credits, currency, amount_cents, status)
+           VALUES ($1,'stripe',$2,$3,$4,$5,$6,'pending')
+           ON CONFLICT (provider, external_id) DO NOTHING`,
+          [req.session.tenantId, String(data.id), pack.id, pack.credits, currency, amount]);
+        return send(res, 200, {
+          provider: 'stripe', url: data.url, currency,
+          amount_cents: amount, credits: pack.credits,
+        });
+      }
+      if (!OPENPIX_APP_ID) {
+        return send(res, 503, { error: 'Pagamento Pix não configurado (OPENPIX_APP_ID) — nenhuma cobrança foi feita.' });
+      }
+      const correlationID = 'md-credits-' + req.session.tenantId + '-' + crypto.randomUUID();
+      const r = await fetch(OPENPIX_API_BASE + '/api/v1/charge', {
+        method: 'POST',
+        headers: { Authorization: OPENPIX_APP_ID, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          correlationID,
+          value: pack.brl_cents,
+          comment: 'Multi Divulgadora - ' + pack.credits + ' creditos de IA',
+          expiresIn: 3600,
+        }),
+      });
+      const data = await r.json().catch(() => ({}));
+      const charge = data && data.charge ? data.charge : null;
+      if (!r.ok || !charge) {
+        console.error('[openpix] compra de créditos falhou:', r.status,
+          data && (data.error || data.message));
+        return send(res, 502, { error: 'Não foi possível criar a cobrança Pix na OpenPix — tente novamente.' });
+      }
+      await query(
+        `INSERT INTO ai_credit_purchases
+           (tenant_id, provider, external_id, pack, credits, currency, amount_cents, status)
+         VALUES ($1,'openpix',$2,$3,$4,'BRL',$5,'pending')
+         ON CONFLICT (provider, external_id) DO NOTHING`,
+        [req.session.tenantId, correlationID, pack.id, pack.credits, pack.brl_cents]);
+      return send(res, 200, {
+        provider: 'openpix', correlation_id: correlationID, currency: 'BRL',
+        amount_cents: pack.brl_cents, credits: pack.credits,
+        br_code: charge.brCode || null,
+        qr_code_image: await qrFromBrCode(charge.brCode) || await qrImageDataUri(charge.qrCodeImage),
+        payment_link_url: charge.paymentLinkUrl || null,
+        note: 'Os créditos entram no saldo automaticamente quando o Pix é confirmado pelo webhook (validade de 90 dias).',
+      });
+    } catch (e) { return serverError(res, e); }
+  }
+
   // --- Anúncio a partir de foto + recebimentos com split Woovi ---
   // Sessão + CSRF + telefone já garantidos pela guarda /api/* acima.
   const photoRoute = p === '/api/ads/from-photo' || p === '/api/ads/from-photo/analyze'
@@ -2471,12 +3498,27 @@ async function handle(req, res) {
         const body = await readJson(req, 16 * 1024 * 1024);
         const photo = parsePhotoInput(body);
         if (photo.error) return send(res, 400, { error: photo.error });
-        const ai = await tenantAi(tid);
+        await ensureProductSchema();
+        const byokAi = await tenantAi(tid);
+        const useCredits = body.funding === 'credits' || (!byokAi && body.funding !== 'byok');
+        const ai = useCredits ? platformAiConn() : byokAi;
         if (!ai) {
           return send(res, 409, {
-            error: 'Nenhuma IA conectada: conecte sua chave de IA (BYOK) na seção IA dos grupos para analisar a foto. Nenhum anúncio foi inventado.',
-            code: 'ai_not_connected',
+            error: useCredits
+              ? 'IA da plataforma não configurada (GEMINI_API_KEY) e nenhuma IA BYOK conectada — nenhum crédito foi debitado e nenhum anúncio foi inventado.'
+              : 'Nenhuma IA conectada: conecte sua chave de IA (BYOK) na seção IA dos grupos para analisar a foto. Nenhum anúncio foi inventado.',
+            code: useCredits ? 'platform_ai_not_configured' : 'ai_not_connected',
           });
+        }
+        let reservation = null;
+        if (useCredits) {
+          try {
+            reservation = await reserveAiCredits(tid, plan, 'image',
+              'image:' + tid + ':' + crypto.randomUUID());
+          } catch (e) {
+            return send(res, e.code === 'insufficient_credits' ? 402 : 503,
+              { error: e.message, code: e.code || null });
+          }
         }
         const model = ai.conn.vision_model || ai.conn.model || 'gpt-4o-mini';
         const system = 'Você analisa a foto de um produto para um lojista brasileiro e responde SOMENTE com JSON válido, sem markdown. '
@@ -2495,8 +3537,11 @@ async function handle(req, res) {
             ],
           });
         } catch (e) {
+          if (reservation) await releaseAiCredits(reservation.id);
           console.error('[foto] análise falhou:', e.message);
-          return send(res, 502, { error: 'Falha ao chamar a IA de visão do cliente — confira provedor, modelo de visão (' + model + ') e chave, e tente novamente.' });
+          return send(res, 502, { error: useCredits
+            ? 'Falha ao chamar a IA da plataforma — nenhum crédito foi debitado. Tente novamente.'
+            : 'Falha ao chamar a IA de visão do cliente — confira provedor, modelo de visão (' + model + ') e chave, e tente novamente.' });
         }
         let parsed = null;
         try {
@@ -2504,7 +3549,11 @@ async function handle(req, res) {
           parsed = JSON.parse(out.slice(start, end + 1));
         } catch (e) { parsed = null; }
         if (!parsed || !String(parsed.title || '').trim()) {
-          return send(res, 502, { error: 'A IA não retornou um anúncio válido a partir da foto — tente outra foto ou outro modelo de visão.' });
+          if (reservation) await releaseAiCredits(reservation.id);
+          return send(res, 502, { error: 'A IA não retornou um anúncio válido a partir da foto — tente outra foto ou outro modelo de visão.' + (useCredits ? ' Nenhum crédito foi debitado.' : '') });
+        }
+        if (reservation) {
+          await commitAiCredits(reservation.id, 'Análise de foto para anúncio (5 créditos)');
         }
         const price = Number.isInteger(parsed.price_cents) && parsed.price_cents > 0 ? parsed.price_cents : null;
         return send(res, 200, {
@@ -2516,8 +3565,11 @@ async function handle(req, res) {
             post_text: String(parsed.post_text || '').slice(0, 2000),
             motion_prompt: String(parsed.motion_prompt || '').slice(0, 1000),
           },
-          model, ai: true,
-          note: 'Gerado pela sua IA (BYOK, custo no seu provedor). Revise os campos antes de salvar'
+          model, ai: true, funding: useCredits ? 'credits' : 'byok',
+          credits_debited: useCredits ? AI_CREDIT_COSTS.image : 0,
+          note: (useCredits
+            ? 'Gerado pela IA da plataforma (' + AI_CREDIT_COSTS.image + ' créditos debitados). Revise os campos antes de salvar'
+            : 'Gerado pela sua IA (BYOK, custo no seu provedor). Revise os campos antes de salvar')
             + (price === null ? '; nenhum preço visível na foto, então o preço ficou vazio.' : '.'),
         });
       }
@@ -2584,7 +3636,9 @@ async function handle(req, res) {
             ? v.prompt.trim().slice(0, 1000) : defaultMotionPrompt(ad);
           try {
             video = mediaPublic(await startVideoGeneration({
-              tenantId: tid, ad, productId: product ? product.id : null, prompt, duration, aspect,
+              tenantId: tid, plan, ad, productId: product ? product.id : null, prompt, duration, aspect,
+              quality: v.quality === 'fast' ? 'fast' : 'lite',
+              funding: v.funding === 'credits' || v.funding === 'byok' ? v.funding : undefined,
             }));
             media.push(video);
           } catch (e) { errors.video = e.message; }
@@ -2643,11 +3697,15 @@ async function handle(req, res) {
           ? body.prompt.trim().slice(0, 1000) : defaultMotionPrompt(adR.rows[0]);
         try {
           const media = await startVideoGeneration({
-            tenantId: tid, ad: adR.rows[0], productId: photo.product_id, prompt, duration, aspect,
+            tenantId: tid, plan, ad: adR.rows[0], productId: photo.product_id, prompt, duration, aspect,
+            quality: body.quality === 'fast' ? 'fast' : 'lite',
+            funding: body.funding === 'credits' || body.funding === 'byok' ? body.funding : undefined,
           });
-          return send(res, 202, { media: mediaPublic(media), note: 'Vídeo gerando no seu provedor (BYOK, custo na sua chave). Pode levar minutos; o status atualiza na tela.' });
+          return send(res, 202, { media: mediaPublic(media), note: media.funding === 'credits'
+            ? 'Vídeo gerando na IA da plataforma (' + media.credit_cost + ' créditos reservados; o débito só acontece quando o vídeo ficar pronto). Pode levar minutos; o status atualiza na tela.'
+            : 'Vídeo gerando no seu provedor (BYOK, custo na sua chave). Pode levar minutos; o status atualiza na tela.' });
         } catch (e) {
-          return send(res, e.code === 'video_not_connected' ? 409 : 502, { error: e.message, code: e.code || null });
+          return send(res, e.code === 'insufficient_credits' ? 402 : (e.code === 'video_not_connected' || e.code === 'platform_ai_not_configured') ? 409 : 502, { error: e.message, code: e.code || null });
         }
       }
       const adPayMatch = p.match(/^\/api\/ads\/(\d+)\/payment-link$/);
@@ -2917,6 +3975,7 @@ async function handle(req, res) {
     try {
       await ensureAffiliateSchema();
       await ensurePhotoAdSchema();
+      await ensureProductSchema();
 
       if (p === '/api/affiliate-program' && method === 'GET') {
         const r = await query('SELECT affiliate_enabled, affiliate_entry_fee_enabled, affiliate_entry_fee_cents FROM tenants WHERE id=$1', [tid]);
@@ -2958,6 +4017,41 @@ async function handle(req, res) {
           })),
         });
       }
+      const affInvite = p.match(/^\/api\/affiliates\/(\d+)\/invite$/);
+      if (affInvite && method === 'POST') {
+        const r = await query('SELECT * FROM affiliates WHERE id=$1 AND tenant_id=$2', [affInvite[1], tid]);
+        if (!r.rows.length) return send(res, 404, { error: 'Afiliado não encontrado' });
+        const affiliate = r.rows[0];
+        const token = await createAuthToken({
+          purpose: 'affiliate_invite', tenantId: tid, affiliateId: affiliate.id,
+          ttlMs: 7 * 24 * 60 * 60 * 1000,
+        });
+        const inviteUrl = publicBaseUrl(req) + '/afiliado.html?invite=' + token;
+        let emailSent = false;
+        let emailError = null;
+        if (affiliate.email && smtpConfigured()) {
+          try {
+            await sendEmail({
+              to: affiliate.email,
+              subject: 'Seu acesso de afiliado — ' + (req.session.tenant.name || 'Multi Divulgadora'),
+              text: 'Olá, ' + affiliate.name + '!\n\n'
+                + 'Você foi cadastrado como afiliado da loja ' + (req.session.tenant.name || '') + '.\n'
+                + 'Abra o link abaixo em até 7 dias, defina sua senha e acompanhe suas vendas e comissões:\n\n'
+                + inviteUrl,
+            });
+            emailSent = true;
+          } catch (e) { emailError = e.message; }
+        }
+        return send(res, 201, {
+          invite_url: inviteUrl,
+          expires_in_days: 7,
+          email_sent: emailSent,
+          note: emailSent
+            ? 'Convite enviado por e-mail. O link também pode ser compartilhado no WhatsApp; ele vale por 7 dias e só pode ser usado uma vez.'
+            : 'Compartilhe este link com o afiliado (WhatsApp ou e-mail): ele vale por 7 dias, só pode ser usado uma vez e é onde ele define a senha.'
+              + (emailError ? ' O envio por e-mail falhou: ' + emailError : ''),
+        });
+      }
       const affMatch = p.match(/^\/api\/affiliates(?:\/(\d+))?$/);
       if (affMatch) {
         const id = affMatch[1];
@@ -2997,7 +4091,7 @@ async function handle(req, res) {
             data.commission_pct = pct;
           }
           if (body.status !== undefined) {
-            if (!['active', 'paused'].includes(body.status)) return send(res, 400, { error: 'Status inválido (active ou paused)' });
+            if (!['active', 'paused', 'pending_payment'].includes(body.status)) return send(res, 400, { error: 'Status inválido (active, paused ou pending_payment)' });
             data.status = body.status;
           }
           if (body.group_number !== undefined) {
@@ -3015,6 +4109,14 @@ async function handle(req, res) {
             if (method === 'POST') {
               if (!data.name) return send(res, 400, { error: 'Nome do afiliado obrigatório' });
               if (data.commission_pct === undefined) data.commission_pct = 0;
+              const prog = await query(
+                'SELECT affiliate_entry_fee_enabled, affiliate_entry_fee_cents FROM tenants WHERE id=$1', [tid]);
+              const feeCents = prog.rows.length && prog.rows[0].affiliate_entry_fee_enabled
+                ? Number(prog.rows[0].affiliate_entry_fee_cents || 0) : 0;
+              if (feeCents > 0 && data.status === undefined) {
+                data.status = 'pending_payment';
+                data.entry_fee_amount_cents = feeCents;
+              }
               if (data.group_number === undefined) {
                 const next = await query('SELECT COALESCE(max(group_number),0)+1 AS n FROM affiliates WHERE tenant_id=$1', [tid]);
                 data.group_number = Number(next.rows[0].n);
