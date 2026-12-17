@@ -546,6 +546,17 @@ CREATE INDEX IF NOT EXISTS idx_moderation_events_tenant ON moderation_events(ten
   return true;
 }
 
+// Anúncio a partir de foto: schema idempotente (init.sql +
+// db/migrate-photo-ads.sql + runtime). Mídia em BYTEA no Postgres.
+let photoAdSchemaReady = false;
+async function ensurePhotoAdSchema() {
+  if (photoAdSchemaReady) return true;
+  if (!pool) return false;
+  await pool.query("-- An\u00fancio a partir de foto (17/12/2026): vis\u00e3o BYOK, criativo com m\u00e1scara,\n-- v\u00eddeo BYOK ass\u00edncrono e link de pagamento Woovi do produto com SPLIT.\n-- Idempotente nos 3 lugares: db/init.sql, db/migrate-photo-ads.sql e\n-- ensurePhotoAdSchema() em server/index.js.\n-- M\u00eddia (foto, criativos e v\u00eddeo) fica em BYTEA no Postgres: o deploy atual\n-- n\u00e3o tem volume para o app, e assim a m\u00eddia entra no backup do banco e o\n-- envio ao WhatsApp usa base64 direto, sem URL p\u00fablica.\n-- Contas (decis\u00e3o do Rodrigo, 17/12/2026): o lojista N\u00c3O usa conta Woovi\n-- pr\u00f3pria. Toda cobran\u00e7a de produto sai pela conta da Multi\n-- (OPENPIX_APP_ID do .env) com split para a subconta do lojista\n-- (identificada pela chave Pix dele); o restante fica na conta principal\n-- como taxa da plataforma. Sem campo de AppID do lojista.\nALTER TABLE ai_connections ADD COLUMN IF NOT EXISTS vision_model TEXT;\nALTER TABLE ai_connections ADD COLUMN IF NOT EXISTS video_provider TEXT;\nALTER TABLE ai_connections ADD COLUMN IF NOT EXISTS video_model TEXT;\nALTER TABLE ai_connections ADD COLUMN IF NOT EXISTS video_base_url TEXT;\nALTER TABLE ai_connections ADD COLUMN IF NOT EXISTS video_api_key_encrypted TEXT;\nALTER TABLE ai_connections ADD COLUMN IF NOT EXISTS video_api_key_iv TEXT;\nALTER TABLE ai_connections ADD COLUMN IF NOT EXISTS video_api_key_tag TEXT;\n\nALTER TABLE ad_catalog ADD COLUMN IF NOT EXISTS category TEXT;\nALTER TABLE ad_catalog ADD COLUMN IF NOT EXISTS post_text TEXT;\nALTER TABLE ad_catalog ADD COLUMN IF NOT EXISTS payment_link_url TEXT;\nALTER TABLE ad_catalog ADD COLUMN IF NOT EXISTS payment_correlation_id TEXT;\nALTER TABLE products ADD COLUMN IF NOT EXISTS category TEXT;\nALTER TABLE products ADD COLUMN IF NOT EXISTS post_text TEXT;\nALTER TABLE products ADD COLUMN IF NOT EXISTS payment_link_url TEXT;\nALTER TABLE products ADD COLUMN IF NOT EXISTS payment_correlation_id TEXT;\n\nCREATE TABLE IF NOT EXISTS ad_media (\n  id SERIAL PRIMARY KEY,\n  public_id TEXT NOT NULL UNIQUE,\n  tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,\n  ad_id INTEGER REFERENCES ad_catalog(id) ON DELETE CASCADE,\n  product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,\n  kind TEXT NOT NULL CHECK (kind IN ('photo','creative_square','creative_story','video')),\n  mime_type TEXT NOT NULL,\n  size_bytes INTEGER NOT NULL DEFAULT 0 CHECK (size_bytes >= 0),\n  width INTEGER,\n  height INTEGER,\n  duration_seconds INTEGER,\n  aspect TEXT,\n  style TEXT,\n  status TEXT NOT NULL DEFAULT 'ready' CHECK (status IN ('generating','ready','error')),\n  provider TEXT,\n  provider_job_id TEXT,\n  prompt TEXT,\n  error TEXT,\n  data BYTEA,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),\n  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()\n);\nCREATE INDEX IF NOT EXISTS idx_ad_media_tenant ON ad_media(tenant_id, created_at DESC);\nCREATE INDEX IF NOT EXISTS idx_ad_media_ad ON ad_media(ad_id, kind, created_at DESC);\nCREATE INDEX IF NOT EXISTS idx_ad_media_generating ON ad_media(status) WHERE status='generating';\n\nALTER TABLE queue_items ADD COLUMN IF NOT EXISTS media_id INTEGER REFERENCES ad_media(id) ON DELETE SET NULL;\n\n-- Subconta Woovi do lojista dentro da conta da Multi. Na Woovi a subconta \u00e9\n-- identificada pela chave Pix do recebedor (\u00e9 tamb\u00e9m o destino do saque).\n-- platform_fee_pct NULL = padr\u00e3o do plano; withdrawal_fee_cents NULL =\n-- padr\u00e3o da plataforma (markup sobre o custo Woovi de saque).\nCREATE TABLE IF NOT EXISTS tenant_payment_accounts (\n  tenant_id INTEGER PRIMARY KEY REFERENCES tenants(id) ON DELETE CASCADE,\n  pix_key TEXT,\n  pix_key_type TEXT,\n  subaccount_name TEXT,\n  woovi_subaccount_id TEXT,\n  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','active','error')),\n  status_detail TEXT,\n  platform_fee_pct NUMERIC(6,2) CHECK (platform_fee_pct IS NULL OR (platform_fee_pct >= 0 AND platform_fee_pct <= 100)),\n  withdrawal_fee_cents INTEGER CHECK (withdrawal_fee_cents IS NULL OR withdrawal_fee_cents >= 0),\n  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),\n  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()\n);\n\n-- Cobran\u00e7as Pix de produto/an\u00fancio (link divulgado nos grupos), sempre na\n-- conta da Multi com split: seller_amount_cents vai para a subconta do\n-- lojista, platform_fee_cents fica na conta principal.\nCREATE TABLE IF NOT EXISTS product_payment_charges (\n  id SERIAL PRIMARY KEY,\n  tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,\n  ad_id INTEGER REFERENCES ad_catalog(id) ON DELETE SET NULL,\n  product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,\n  correlation_id TEXT NOT NULL UNIQUE,\n  payment_link_url TEXT,\n  br_code TEXT,\n  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),\n  platform_fee_pct NUMERIC(6,2),\n  platform_fee_cents INTEGER NOT NULL DEFAULT 0 CHECK (platform_fee_cents >= 0),\n  seller_amount_cents INTEGER NOT NULL DEFAULT 0 CHECK (seller_amount_cents >= 0),\n  subaccount_pix_key TEXT,\n  group_number INTEGER CHECK (group_number IS NULL OR group_number > 0),\n  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','paid','cancelled','expired')),\n  paid_at TIMESTAMPTZ,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),\n  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()\n);\nCREATE INDEX IF NOT EXISTS idx_product_charges_tenant ON product_payment_charges(tenant_id, created_at DESC);\n\n-- Venda de produto confirmada pelo webhook (idempotente por correlation_id).\n-- Com group_number de afiliado, tamb\u00e9m entra em affiliate_sales/comiss\u00e3o.\nCREATE TABLE IF NOT EXISTS product_sales (\n  id SERIAL PRIMARY KEY,\n  tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,\n  ad_id INTEGER REFERENCES ad_catalog(id) ON DELETE SET NULL,\n  product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,\n  affiliate_id INTEGER REFERENCES affiliates(id) ON DELETE SET NULL,\n  group_number INTEGER,\n  correlation_id TEXT NOT NULL UNIQUE,\n  product_title TEXT NOT NULL,\n  amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0),\n  platform_fee_cents INTEGER NOT NULL DEFAULT 0,\n  seller_amount_cents INTEGER NOT NULL DEFAULT 0,\n  sold_at TIMESTAMPTZ NOT NULL DEFAULT now(),\n  created_at TIMESTAMPTZ NOT NULL DEFAULT now()\n);\nCREATE INDEX IF NOT EXISTS idx_product_sales_tenant ON product_sales(tenant_id, sold_at DESC);\n\n-- Saques da subconta para a chave Pix do lojista. A taxa de saque cobrada\n-- (markup) \u00e9 debitada da subconta para a conta principal via\n-- POST /subaccount/{pixKey}/debit antes do saque do l\u00edquido; se o saque\n-- falhar depois do d\u00e9bito, o status fica 'fee_debited' e o retry retoma s\u00f3\n-- o saque, sem debitar a taxa de novo.\nCREATE TABLE IF NOT EXISTS tenant_withdrawals (\n  id SERIAL PRIMARY KEY,\n  tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,\n  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),\n  fee_cents INTEGER NOT NULL DEFAULT 0 CHECK (fee_cents >= 0),\n  net_cents INTEGER NOT NULL CHECK (net_cents > 0),\n  pix_key TEXT NOT NULL,\n  status TEXT NOT NULL DEFAULT 'requested'\n    CHECK (status IN ('requested','fee_debited','sent','failed')),\n  detail TEXT,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),\n  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()\n);\nCREATE INDEX IF NOT EXISTS idx_tenant_withdrawals_tenant ON tenant_withdrawals(tenant_id, created_at DESC);\n");
+  photoAdSchemaReady = true;
+  return true;
+}
+
 // Chamada à Evolution com timeout. Erros carregam .status (HTTP) ou
 // .unreachable (rede/timeout) para o chamador decidir fila vs falha.
 // A mensagem é resumida e NUNCA inclui a chave.
@@ -881,16 +892,18 @@ async function checkPlanLimit(session, kind) {
 
 // ---------- IA: chamada ao provedor do cliente (BYOK, OpenAI-compatible) ----------
 // Chama {base_url}/chat/completions. Nunca loga a chave. Timeout 30s.
-function callAiProvider(conn, apiKey, systemPrompt, userText, timeoutMs) {
+function callAiProvider(conn, apiKey, systemPrompt, userText, timeoutMs, options) {
   return new Promise((resolve, reject) => {
     let u;
     try { u = new URL(String(conn.base_url || 'https://api.openai.com/v1').replace(/\/$/, '') + '/chat/completions'); }
     catch (e) { return reject(new Error('base_url da conexão de IA inválida')); }
     const lib = u.protocol === 'http:' ? http : https;
+    const opts = options || {};
     const payload = JSON.stringify({
-      model: conn.model,
-      messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: userText }],
-      temperature: 0.7,
+      model: opts.model || conn.model,
+      messages: [{ role: 'system', content: systemPrompt },
+        { role: 'user', content: opts.userContent !== undefined ? opts.userContent : userText }],
+      temperature: opts.temperature === undefined ? 0.7 : opts.temperature,
     });
     const req = lib.request(u, {
       method: 'POST',
@@ -934,12 +947,22 @@ const PROMPT_BY_KIND = { affiliate: 'post_afiliado', shop: 'post_lojista', payme
 // ---------- IA de grupos: posts, respostas e moderação ----------
 // Tudo desligado por padrão (flags por grupo). BYOK: sem IA do cliente,
 // posts usam o modelo local declarado e respostas NÃO são enviadas.
+const AI_CONN_COLS = 'provider, model, vision_model, base_url, api_key_encrypted, api_key_iv, api_key_tag,'
+  + ' video_provider, video_model, video_base_url, video_api_key_encrypted, video_api_key_iv, video_api_key_tag';
+async function tenantAiConn(tenantId) {
+  await ensurePhotoAdSchema();
+  const r = await query('SELECT ' + AI_CONN_COLS + ' FROM ai_connections WHERE tenant_id=$1', [tenantId]);
+  return r.rows.length ? r.rows[0] : null;
+}
+function decryptOrNull(enc, iv, tag) {
+  if (!enc) return null;
+  try { return decryptSecret(enc, iv, tag); } catch (e) { return null; }
+}
 async function tenantAi(tenantId) {
-  const r = await query('SELECT provider, model, base_url, api_key_encrypted, api_key_iv, api_key_tag FROM ai_connections WHERE tenant_id=$1', [tenantId]);
-  if (!r.rows.length || !r.rows[0].api_key_encrypted) return null;
-  try {
-    return { conn: r.rows[0], apiKey: decryptSecret(r.rows[0].api_key_encrypted, r.rows[0].api_key_iv, r.rows[0].api_key_tag) };
-  } catch (e) { return null; }
+  const conn = await tenantAiConn(tenantId);
+  if (!conn || !conn.api_key_encrypted) return null;
+  const apiKey = decryptOrNull(conn.api_key_encrypted, conn.api_key_iv, conn.api_key_tag);
+  return apiKey ? { conn, apiKey } : null;
 }
 async function catalogContext(tenantId) {
   const parts = [];
@@ -953,6 +976,560 @@ async function catalogContext(tenantId) {
   } catch (e) { /* idem */ }
   return parts.join('\n');
 }
+// ---------- Anúncio a partir de foto: visão, criativo, vídeo, split ----------
+// Foto (até 8 MB) vai para a IA de visão BYOK do cliente; o criativo com
+// máscara é rasterizado com sharp (1080x1080 e 1080x1920); o vídeo é gerado
+// de forma assíncrona pelo provedor BYOK do cliente; o link de pagamento é
+// uma cobrança Pix na conta Woovi da Multi com split para a subconta do
+// lojista (decisão do Rodrigo em 17/12/2026 — sem conta Woovi do cliente).
+const PHOTO_MAX_BYTES = 8 * 1024 * 1024;
+const VIDEO_MAX_BYTES = 32 * 1024 * 1024;
+const VIDEO_POLL_MS = Math.max(200, Number(process.env.VIDEO_POLL_MS || 15000) || 15000);
+const VIDEO_TIMEOUT_MS = 30 * 60 * 1000;
+// Taxa da plataforma sobre a venda do produto, por plano (o restante do
+// split fica na conta principal). Sobrescrevível por tenant pela área do
+// administrador (tenant_payment_accounts.platform_fee_pct).
+const PLAN_PLATFORM_FEE_PCT = { free: 10, ini: 7, pro: 5, cre: 3, emp: 2 };
+// Taxa de saque cobrada do lojista (markup sobre o custo Woovi de R$ 1,00
+// por saque de subconta). Sobrescrevível por tenant / por env.
+const DEFAULT_WITHDRAWAL_FEE_CENTS = Math.max(0,
+  Number(process.env.WITHDRAWAL_FEE_CENTS || 290) || 290);
+const CREATIVE_STYLES = ['classic', 'promo', 'minimal'];
+const VIDEO_PROVIDERS = ['gemini-omni', 'gemini-veo', 'openai-compatible'];
+
+function detectImageMime(buf) {
+  if (!buf || buf.length < 12) return null;
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47
+    && buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a) return 'image/png';
+  if (buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
+  return null;
+}
+// Aceita photo_base64 puro ou data URI. Valida tamanho e magic bytes —
+// extensão/Content-Type declarado não contam. Retorna {buffer, mime} ou {error}.
+function parsePhotoInput(body) {
+  let raw = body && (body.photo_base64 || body.photo_data_uri || body.photo);
+  if (typeof raw !== 'string' || !raw.trim()) return { error: 'Envie a foto do produto (photo_base64)' };
+  raw = raw.trim();
+  const m = raw.match(/^data:([^;,]+);base64,(.*)$/s);
+  if (m) raw = m[2];
+  raw = raw.replace(/\s+/g, '');
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(raw) || raw.length % 4 === 1) {
+    return { error: 'Foto inválida: o conteúdo não é base64 válido' };
+  }
+  if (raw.length > Math.ceil(PHOTO_MAX_BYTES * 4 / 3) + 4) {
+    return { error: 'Foto muito grande: o limite é 8 MB' };
+  }
+  let buffer;
+  try { buffer = Buffer.from(raw, 'base64'); } catch (e) { return { error: 'Foto inválida' }; }
+  if (!buffer.length) return { error: 'Foto vazia' };
+  if (buffer.length > PHOTO_MAX_BYTES) return { error: 'Foto muito grande: o limite é 8 MB' };
+  const mime = detectImageMime(buffer);
+  if (!mime) return { error: 'Formato não aceito: envie uma foto JPEG, PNG ou WebP de verdade' };
+  return { buffer, mime };
+}
+function mediaPublic(row) {
+  if (!row) return null;
+  return {
+    id: row.id, public_id: row.public_id, ad_id: row.ad_id, product_id: row.product_id,
+    kind: row.kind, mime_type: row.mime_type, size_bytes: Number(row.size_bytes || 0),
+    width: row.width, height: row.height, duration_seconds: row.duration_seconds,
+    aspect: row.aspect, style: row.style, status: row.status, provider: row.provider,
+    prompt: row.prompt, error: row.error,
+    url: row.status === 'ready' ? '/api/ad-media/' + row.public_id : null,
+    download_url: row.status === 'ready' ? '/api/ad-media/' + row.public_id + '?download=1' : null,
+    created_at: row.created_at, updated_at: row.updated_at,
+  };
+}
+const MEDIA_COLS = 'id, public_id, tenant_id, ad_id, product_id, kind, mime_type, size_bytes, width, height, duration_seconds, aspect, style, status, provider, provider_job_id, prompt, error, created_at, updated_at';
+async function insertMedia(fields) {
+  const publicId = crypto.randomUUID();
+  const r = await query(
+    `INSERT INTO ad_media (public_id, tenant_id, ad_id, product_id, kind, mime_type, size_bytes, width, height, duration_seconds, aspect, style, status, provider, provider_job_id, prompt, error, data)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING ${MEDIA_COLS}`,
+    [publicId, fields.tenant_id, fields.ad_id || null, fields.product_id || null, fields.kind,
+     fields.mime_type, fields.data ? fields.data.length : 0, fields.width || null, fields.height || null,
+     fields.duration_seconds || null, fields.aspect || null, fields.style || null,
+     fields.status || 'ready', fields.provider || null, fields.provider_job_id || null,
+     fields.prompt || null, fields.error || null, fields.data || null]);
+  return r.rows[0];
+}
+async function latestAdPhoto(tenantId, adId) {
+  const r = await query(
+    `SELECT ${MEDIA_COLS}, data FROM ad_media WHERE tenant_id=$1 AND ad_id=$2 AND kind='photo' AND status='ready' ORDER BY created_at DESC, id DESC LIMIT 1`,
+    [tenantId, adId]);
+  return r.rows[0] || null;
+}
+async function latestReadyMedia(tenantId, adId) {
+  const r = await query(
+    `SELECT ${MEDIA_COLS} FROM ad_media WHERE tenant_id=$1 AND ad_id=$2 AND status='ready' AND kind IN ('creative_square','creative_story','video') ORDER BY CASE kind WHEN 'creative_square' THEN 0 WHEN 'video' THEN 1 ELSE 2 END, created_at DESC, id DESC LIMIT 1`,
+    [tenantId, adId]);
+  return r.rows[0] || null;
+}
+async function validateQueueMedia(tenantId, mediaId) {
+  if (mediaId === undefined || mediaId === null || mediaId === '') return { media: null };
+  if (!isInt(mediaId)) return { error: 'media_id inválido' };
+  await ensurePhotoAdSchema();
+  const r = await query(`SELECT ${MEDIA_COLS} FROM ad_media WHERE id=$1 AND tenant_id=$2`, [mediaId, tenantId]);
+  if (!r.rows.length) return { error: 'Mídia não encontrada nesta conta' };
+  if (r.rows[0].status !== 'ready') return { error: 'A mídia ainda não está pronta (status: ' + r.rows[0].status + ') — aguarde a geração terminar' };
+  return { media: r.rows[0] };
+}
+function brlText(cents) {
+  return 'R$ ' + (Number(cents || 0) / 100).toFixed(2).replace('.', ',');
+}
+function xmlEscape(s) {
+  return String(s || '').replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' }[c]));
+}
+function wrapTitle(title, maxChars, maxLines) {
+  const words = String(title || '').trim().split(/\s+/).filter(Boolean);
+  const lines = [];
+  let line = '';
+  for (const w of words) {
+    if ((line + ' ' + w).trim().length > maxChars && line) { lines.push(line); line = w; }
+    else line = (line + ' ' + w).trim();
+    if (lines.length === maxLines) break;
+  }
+  if (line && lines.length < maxLines) lines.push(line);
+  if (lines.length === maxLines && words.join(' ').length > lines.join(' ').length) {
+    lines[maxLines - 1] = lines[maxLines - 1].slice(0, maxChars - 1) + '…';
+  }
+  return lines.length ? lines : ['Oferta'];
+}
+// Máscara visual do criativo (SVG composto sobre a foto pelo sharp).
+function creativeMaskSvg({ width, height, title, priceCents, brand, cta, style }) {
+  const story = height > width;
+  const bandH = story ? 470 : 320;
+  const bandY = height - bandH;
+  const palettes = {
+    classic: { band: '#101828', bandOpacity: '0.92', title: '#ffffff', price: '#ffc133', brandBg: '#101828', brand: '#ffffff', ctaBg: '#ff7a00', cta: '#ffffff' },
+    promo: { band: '#ff7a00', bandOpacity: '0.96', title: '#ffffff', price: '#101828', brandBg: '#101828', brand: '#ffffff', ctaBg: '#101828', cta: '#ffc133' },
+    minimal: { band: '#ffffff', bandOpacity: '0.94', title: '#101828', price: '#e05d00', brandBg: '#ffffff', brand: '#101828', ctaBg: '#101828', cta: '#ffffff' },
+  };
+  const c = palettes[CREATIVE_STYLES.includes(style) ? style : 'classic'];
+  const lines = wrapTitle(title, 26, 2);
+  const titleSize = lines.some((l) => l.length > 20) ? 58 : 66;
+  const titleSvg = lines.map((l, i) =>
+    `<text x="64" y="${bandY + 108 + i * (titleSize + 12)}" font-family="DejaVu Sans, Arial, sans-serif" font-size="${titleSize}" font-weight="700" fill="${c.title}">${xmlEscape(l)}</text>`).join('');
+  const priceY = bandY + 108 + lines.length * (titleSize + 12) + 34;
+  const priceSvg = priceCents > 0
+    ? `<text x="64" y="${priceY}" font-family="DejaVu Sans, Arial, sans-serif" font-size="84" font-weight="800" fill="${c.price}">${xmlEscape(brlText(priceCents))}</text>` : '';
+  const brandText = String(brand || '').trim().slice(0, 34);
+  const brandW = Math.min(760, 56 + brandText.length * 25);
+  const brandSvg = brandText
+    ? `<rect x="48" y="48" width="${brandW}" height="76" rx="38" fill="${c.brandBg}" fill-opacity="0.88"/><text x="${48 + brandW / 2}" y="98" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="36" font-weight="700" fill="${c.brand}">${xmlEscape(brandText)}</text>` : '';
+  const ctaText = String(cta || 'Peça pelo link').trim().slice(0, 30) || 'Peça pelo link';
+  const ctaW = Math.min(640, 72 + ctaText.length * 24);
+  const ctaSvg = `<rect x="${width - 64 - ctaW}" y="${height - 118}" width="${ctaW}" height="72" rx="36" fill="${c.ctaBg}"/><text x="${width - 64 - ctaW / 2}" y="${height - 70}" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="34" font-weight="700" fill="${c.cta}">${xmlEscape(ctaText)}</text>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`
+    + `<defs><linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000000" stop-opacity="0"/><stop offset="1" stop-color="#000000" stop-opacity="0.35"/></linearGradient></defs>`
+    + `<rect x="0" y="${bandY - 160}" width="${width}" height="160" fill="url(#fade)"/>`
+    + `<rect x="0" y="${bandY}" width="${width}" height="${bandH}" fill="${c.band}" fill-opacity="${c.bandOpacity}"/>`
+    + brandSvg + titleSvg + priceSvg + ctaSvg + '</svg>';
+}
+let sharpLib = undefined;
+function loadSharp() {
+  if (sharpLib !== undefined) return sharpLib;
+  try { sharpLib = require('sharp'); } catch (e) { sharpLib = null; }
+  return sharpLib;
+}
+async function generateCreative({ tenantId, ad, productId, photoBuffer, format, style, cta, brand }) {
+  const sharp = loadSharp();
+  if (!sharp) throw new Error('Gerador de imagem indisponível no servidor (pacote sharp não instalado) — o anúncio foi salvo sem o criativo');
+  const square = format !== 'story';
+  const width = 1080; const height = square ? 1080 : 1920;
+  const svg = creativeMaskSvg({
+    width, height, title: ad.title, priceCents: ad.price_cents,
+    brand, cta, style,
+  });
+  const out = await sharp(photoBuffer).rotate()
+    .resize(width, height, { fit: 'cover', position: 'centre' })
+    .composite([{ input: Buffer.from(svg) }])
+    .jpeg({ quality: 86 })
+    .toBuffer({ resolveWithObject: true });
+  return insertMedia({
+    tenant_id: tenantId, ad_id: ad.id, product_id: productId || null,
+    kind: square ? 'creative_square' : 'creative_story', mime_type: 'image/jpeg',
+    width, height, aspect: square ? '1:1' : '9:16',
+    style: CREATIVE_STYLES.includes(style) ? style : 'classic', data: out.data,
+  });
+}
+// --- Vídeo BYOK assíncrono ---
+// Provedores: gemini-omni / gemini-veo (API Gemini, predictLongRunning) e
+// openai-compatible (POST {base}/videos, polling e download em /content).
+// Modelo e base são configuráveis porque disponibilidade/nomes mudam — o
+// primeiro teste real precisa confirmar modelo e formato na conta do cliente.
+function videoConfig(conn) {
+  if (!conn || !conn.video_provider) return null;
+  const provider = String(conn.video_provider).trim();
+  if (!VIDEO_PROVIDERS.includes(provider)) return null;
+  const apiKey = decryptOrNull(conn.video_api_key_encrypted, conn.video_api_key_iv, conn.video_api_key_tag)
+    || decryptOrNull(conn.api_key_encrypted, conn.api_key_iv, conn.api_key_tag);
+  if (!apiKey) return null;
+  const isGemini = provider.startsWith('gemini');
+  return {
+    provider, apiKey,
+    model: String(conn.video_model || '').trim()
+      || (provider === 'gemini-veo' ? 'veo-3.1-fast-generate-preview'
+        : provider === 'gemini-omni' ? 'gemini-omni-flash-preview' : 'sora-2'),
+    baseUrl: String(conn.video_base_url || '').trim().replace(/\/$/, '')
+      || (isGemini ? 'https://generativelanguage.googleapis.com/v1beta' : 'https://api.openai.com/v1'),
+  };
+}
+function defaultMotionPrompt(ad) {
+  return 'Movimento suave de câmera aproximando lentamente do produto "'
+    + String(ad.title || 'produto').slice(0, 120)
+    + '", luz natural, fundo limpo, cores vivas, sem texto, sem pessoas, vídeo curto de anúncio para WhatsApp.';
+}
+async function fetchWithTimeout(url, opts, timeoutMs) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs || 60000);
+  try { return await fetch(url, Object.assign({}, opts || {}, { signal: ctrl.signal })); }
+  finally { clearTimeout(timer); }
+}
+async function providerError(r, label) {
+  const text = await r.text().catch(() => '');
+  let detail = '';
+  try {
+    const data = JSON.parse(text);
+    detail = (data.error && (data.error.message || data.error)) || data.message || '';
+  } catch (e) { detail = text.slice(0, 160); }
+  return new Error((label + ' retornou HTTP ' + r.status + (detail ? ': ' + String(detail).slice(0, 220) : '')).slice(0, 320));
+}
+async function videoCreateJob(cfg, { prompt, photoBuffer, photoMime, duration, aspect }) {
+  const aspectRatio = aspect === 'square' ? '1:1' : '9:16';
+  if (cfg.provider.startsWith('gemini')) {
+    const r = await fetchWithTimeout(
+      cfg.baseUrl + '/models/' + encodeURIComponent(cfg.model) + ':predictLongRunning', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cfg.apiKey },
+        body: JSON.stringify({
+          instances: [{
+            prompt,
+            image: { bytesBase64Encoded: photoBuffer.toString('base64'), mimeType: photoMime },
+          }],
+          parameters: { aspectRatio, durationSeconds: duration },
+        }),
+      }, 120000);
+    if (!r.ok) throw await providerError(r, 'Provedor de vídeo (Gemini)');
+    const data = await r.json().catch(() => ({}));
+    if (!data.name) throw new Error('Provedor de vídeo não retornou o identificador da geração');
+    return String(data.name);
+  }
+  const r = await fetchWithTimeout(cfg.baseUrl + '/videos', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cfg.apiKey },
+    body: JSON.stringify({
+      model: cfg.model, prompt, duration, aspect_ratio: aspectRatio,
+      image: 'data:' + photoMime + ';base64,' + photoBuffer.toString('base64'),
+    }),
+  }, 120000);
+  if (!r.ok) throw await providerError(r, 'Provedor de vídeo');
+  const data = await r.json().catch(() => ({}));
+  if (!data.id) throw new Error('Provedor de vídeo não retornou o identificador da geração');
+  return String(data.id);
+}
+// Retorna {done:false} | {done:true, buffer, mime} | lança erro.
+async function videoPollJob(cfg, jobId) {
+  if (cfg.provider.startsWith('gemini')) {
+    const r = await fetchWithTimeout(cfg.baseUrl + '/' + jobId.replace(/^\//, ''),
+      { headers: { 'x-goog-api-key': cfg.apiKey } }, 60000);
+    if (!r.ok) throw await providerError(r, 'Provedor de vídeo (Gemini)');
+    const data = await r.json().catch(() => ({}));
+    if (data.error) throw new Error('Geração de vídeo recusada: ' + String(data.error.message || data.error).slice(0, 220));
+    if (!data.done) return { done: false };
+    const resp = data.response || {};
+    const samples = (resp.generateVideoResponse && resp.generateVideoResponse.generatedSamples)
+      || resp.generatedSamples || resp.generated_videos || [];
+    const uri = samples.length && samples[0].video && (samples[0].video.uri || samples[0].video.url);
+    if (!uri) throw new Error('Vídeo gerado, mas o provedor não retornou a URL de download');
+    const dl = await fetchWithTimeout(uri, { headers: { 'x-goog-api-key': cfg.apiKey } }, 180000);
+    if (!dl.ok) throw await providerError(dl, 'Download do vídeo');
+    return { done: true, buffer: Buffer.from(await dl.arrayBuffer()), mime: 'video/mp4' };
+  }
+  const r = await fetchWithTimeout(cfg.baseUrl + '/videos/' + encodeURIComponent(jobId),
+    { headers: { Authorization: 'Bearer ' + cfg.apiKey } }, 60000);
+  if (!r.ok) throw await providerError(r, 'Provedor de vídeo');
+  const data = await r.json().catch(() => ({}));
+  const status = String(data.status || '').toLowerCase();
+  if (['failed', 'error', 'cancelled', 'canceled'].includes(status)) {
+    throw new Error('Geração de vídeo recusada pelo provedor' + (data.error ? ': ' + String(data.error.message || data.error).slice(0, 200) : ''));
+  }
+  if (!['completed', 'complete', 'succeeded', 'success', 'ready', 'done'].includes(status)) return { done: false };
+  const url = data.video_url || data.url || (data.output && data.output.url);
+  const dl = await fetchWithTimeout(url || (cfg.baseUrl + '/videos/' + encodeURIComponent(jobId) + '/content'),
+    { headers: { Authorization: 'Bearer ' + cfg.apiKey } }, 180000);
+  if (!dl.ok) throw await providerError(dl, 'Download do vídeo');
+  return { done: true, buffer: Buffer.from(await dl.arrayBuffer()), mime: 'video/mp4' };
+}
+const videoJobsRunning = new Set();
+async function runVideoJob(mediaId) {
+  if (videoJobsRunning.has(mediaId)) return;
+  videoJobsRunning.add(mediaId);
+  try {
+    const started = Date.now();
+    for (;;) {
+      const r = await query(`SELECT ${MEDIA_COLS} FROM ad_media WHERE id=$1`, [mediaId]);
+      const media = r.rows[0];
+      if (!media || media.status !== 'generating') return;
+      const conn = await tenantAiConn(media.tenant_id);
+      const cfg = videoConfig(conn);
+      if (!cfg) throw new Error('Provedor de vídeo desconectado durante a geração — reconecte e gere novamente');
+      let jobId = media.provider_job_id;
+      if (!jobId) {
+        const photo = await latestAdPhoto(media.tenant_id, media.ad_id);
+        if (!photo || !photo.data) throw new Error('Foto original do anúncio não encontrada para gerar o vídeo');
+        jobId = await videoCreateJob(cfg, {
+          prompt: media.prompt || 'Vídeo curto de anúncio do produto, movimento suave de câmera.',
+          photoBuffer: Buffer.from(photo.data), photoMime: photo.mime_type,
+          duration: media.duration_seconds || 8,
+          aspect: media.aspect === '1:1' ? 'square' : 'story',
+        });
+        await query('UPDATE ad_media SET provider_job_id=$1, provider=$2, updated_at=now() WHERE id=$3',
+          [jobId, cfg.provider, mediaId]);
+      }
+      const out = await videoPollJob(cfg, jobId);
+      if (out.done) {
+        if (!out.buffer.length || out.buffer.length > VIDEO_MAX_BYTES) {
+          throw new Error('Vídeo retornado vazio ou acima de 32 MB — não foi guardado');
+        }
+        await query(
+          "UPDATE ad_media SET status='ready', data=$1, mime_type=$2, size_bytes=$3, error=NULL, updated_at=now() WHERE id=$4",
+          [out.buffer, out.mime, out.buffer.length, mediaId]);
+        return;
+      }
+      if (Date.now() - started > VIDEO_TIMEOUT_MS) {
+        throw new Error('Tempo esgotado aguardando o vídeo (30 min) — gere novamente');
+      }
+      await new Promise((resolve) => setTimeout(resolve, VIDEO_POLL_MS));
+    }
+  } catch (e) {
+    try {
+      await query("UPDATE ad_media SET status='error', error=$1, updated_at=now() WHERE id=$2 AND status='generating'",
+        [String(e && e.message ? e.message : e).slice(0, 500), mediaId]);
+    } catch (_) { /* banco fora: status fica generating e retoma no boot */ }
+  } finally { videoJobsRunning.delete(mediaId); }
+}
+async function resumeVideoJobs() {
+  if (!pool) return;
+  try {
+    await ensurePhotoAdSchema();
+    const r = await query("SELECT id FROM ad_media WHERE status='generating' ORDER BY created_at ASC LIMIT 50");
+    for (const row of r.rows) runVideoJob(row.id).catch(() => {});
+  } catch (e) { console.warn('[video] retomada de gerações falhou:', e.message); }
+}
+async function startVideoGeneration({ tenantId, ad, productId, prompt, duration, aspect }) {
+  const conn = await tenantAiConn(tenantId);
+  const cfg = videoConfig(conn);
+  if (!cfg) {
+    const err = new Error('Nenhum provedor de vídeo conectado: conecte sua chave de vídeo (Gemini/Veo ou compatível) na seção IA dos grupos, em "Sua IA (BYOK)". A imagem com máscara funciona sem isso.');
+    err.code = 'video_not_connected';
+    throw err;
+  }
+  const media = await insertMedia({
+    tenant_id: tenantId, ad_id: ad.id, product_id: productId || null, kind: 'video',
+    mime_type: 'video/mp4', duration_seconds: duration,
+    aspect: aspect === 'square' ? '1:1' : '9:16', status: 'generating',
+    provider: cfg.provider, prompt,
+  });
+  runVideoJob(media.id).catch(() => {});
+  return media;
+}
+// --- Woovi/OpenPix: subconta, split, saldo e saque (conta da Multi) ---
+async function wooviRequest(method, pathName, body) {
+  if (!OPENPIX_APP_ID) {
+    const err = new Error('OpenPix/Woovi da plataforma não configurada (OPENPIX_APP_ID) — nenhuma cobrança foi feita.');
+    err.code = 'openpix_not_configured';
+    throw err;
+  }
+  let r;
+  try {
+    r = await fetchWithTimeout(OPENPIX_API_BASE + pathName, {
+      method,
+      headers: { Authorization: OPENPIX_APP_ID, 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }, 30000);
+  } catch (e) {
+    const err = new Error('Woovi inalcançável no momento — tente novamente em instantes.');
+    err.code = 'woovi_unreachable';
+    throw err;
+  }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const detail = String((data && (data.error || data.message)) || '').slice(0, 220);
+    const err = new Error(('Woovi retornou HTTP ' + r.status + (detail ? ': ' + detail : '')).slice(0, 320));
+    err.status = r.status;
+    err.woovi = true;
+    throw err;
+  }
+  return data;
+}
+function platformFeePctFor(plan, account) {
+  if (account && account.platform_fee_pct !== null && account.platform_fee_pct !== undefined) {
+    return Number(account.platform_fee_pct);
+  }
+  return PLAN_PLATFORM_FEE_PCT[plan] !== undefined ? PLAN_PLATFORM_FEE_PCT[plan] : 10;
+}
+function withdrawalFeeFor(account) {
+  if (account && account.withdrawal_fee_cents !== null && account.withdrawal_fee_cents !== undefined) {
+    return Number(account.withdrawal_fee_cents);
+  }
+  return DEFAULT_WITHDRAWAL_FEE_CENTS;
+}
+async function paymentAccount(tenantId) {
+  await ensurePhotoAdSchema();
+  const r = await query('SELECT * FROM tenant_payment_accounts WHERE tenant_id=$1', [tenantId]);
+  return r.rows[0] || null;
+}
+function validPixKey(key, type) {
+  const k = String(key || '').trim();
+  if (k.length < 3 || k.length > 140) return null;
+  const d = digits(k);
+  if (type === 'cpf' || type === 'cnpj' || (!type && (d.length === 11 || d.length === 14) && /^[\d.\-/ ]+$/.test(k))) {
+    return validTaxId(d) ? { key: d, type: d.length === 11 ? 'cpf' : 'cnpj' } : null;
+  }
+  if (type === 'email' || (!type && k.includes('@'))) {
+    return validEmail(k.toLowerCase()) ? { key: k.toLowerCase(), type: 'email' } : null;
+  }
+  if (type === 'phone' || (!type && /^\+?\d[\d\s()-]+$/.test(k) && d.length >= 10 && d.length <= 13)) {
+    const phone = d.startsWith('55') && d.length >= 12 ? '+' + d : '+55' + d;
+    return /^\+55\d{10,11}$/.test(phone) ? { key: phone, type: 'phone' } : null;
+  }
+  // Chave aleatória (UUID) ou formato livre aceito pela Woovi.
+  return /^[A-Za-z0-9@.+\-_]+$/.test(k) ? { key: k, type: type || 'random' } : null;
+}
+// Cria/vincula a subconta do lojista na Woovi. A subconta é identificada
+// pela chave Pix; criar de novo com a mesma chave pode responder erro de
+// "já existe" — nesse caso confirmamos pelo GET e seguimos.
+async function ensureSubaccount(tenantId, tenantName) {
+  const account = await paymentAccount(tenantId);
+  if (!account || !account.pix_key) {
+    const err = new Error('Cadastre sua chave Pix em Recebimentos para criar sua subconta e gerar links de pagamento.');
+    err.code = 'pix_key_missing';
+    throw err;
+  }
+  if (account.status === 'active') return account;
+  const name = account.subaccount_name || tenantName || ('Loja ' + tenantId);
+  try {
+    const data = await wooviRequest('POST', '/api/v1/subaccount', { name, pixKey: account.pix_key });
+    const sub = (data && (data.subaccount || data.subAccount)) || data || {};
+    const subId = String(sub.id || sub.globalID || account.pix_key);
+    const r = await query(
+      "UPDATE tenant_payment_accounts SET status='active', woovi_subaccount_id=$1, subaccount_name=$2, status_detail=NULL, updated_at=now() WHERE tenant_id=$3 RETURNING *",
+      [subId, name, tenantId]);
+    return r.rows[0];
+  } catch (e) {
+    if (e.woovi && (e.status === 400 || e.status === 409)) {
+      try {
+        await wooviRequest('GET', '/api/v1/subaccount/' + encodeURIComponent(account.pix_key));
+        const r = await query(
+          "UPDATE tenant_payment_accounts SET status='active', woovi_subaccount_id=$1, status_detail=NULL, updated_at=now() WHERE tenant_id=$2 RETURNING *",
+          [account.pix_key, tenantId]);
+        return r.rows[0];
+      } catch (_) { /* cai no erro abaixo */ }
+    }
+    const detail = e.code === 'openpix_not_configured' ? e.message
+      : e.message + ' Se a mensagem for de funcionalidade não habilitada, o split/subconta precisa ser habilitado pelo suporte da Woovi na conta da Multi.';
+    await query("UPDATE tenant_payment_accounts SET status='error', status_detail=$1, updated_at=now() WHERE tenant_id=$2",
+      [detail.slice(0, 500), tenantId]).catch(() => {});
+    const err = new Error(detail);
+    err.code = e.code || 'subaccount_failed';
+    throw err;
+  }
+}
+async function subaccountBalanceCents(account) {
+  const data = await wooviRequest('GET', '/api/v1/subaccount/' + encodeURIComponent(account.pix_key));
+  const sub = (data && (data.subaccount || data.subAccount)) || data || {};
+  const raw = sub.balance !== undefined ? sub.balance
+    : (sub.balanceCents !== undefined ? sub.balanceCents : data.balance);
+  const n = Number(raw);
+  return Number.isFinite(n) ? Math.round(n) : null;
+}
+async function localLedger(tenantId) {
+  const sales = await query(
+    'SELECT COALESCE(sum(seller_amount_cents),0)::bigint AS seller, COALESCE(sum(amount_cents),0)::bigint AS gross, COALESCE(sum(platform_fee_cents),0)::bigint AS fee, count(*)::int AS n FROM product_sales WHERE tenant_id=$1',
+    [tenantId]);
+  const out = await query(
+    "SELECT COALESCE(sum(amount_cents),0)::bigint AS total FROM tenant_withdrawals WHERE tenant_id=$1 AND status IN ('fee_debited','sent')",
+    [tenantId]);
+  const s = sales.rows[0];
+  return {
+    sales_count: Number(s.n), gross_cents: Number(s.gross),
+    platform_fee_cents: Number(s.fee), seller_cents: Number(s.seller),
+    withdrawn_cents: Number(out.rows[0].total),
+    estimated_balance_cents: Math.max(0, Number(s.seller) - Number(out.rows[0].total)),
+  };
+}
+function asciiComment(text) {
+  return String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^\x20-\x7e]/g, '').replace(/\s+/g, ' ').trim().slice(0, 60) || 'Produto';
+}
+// Cobrança Pix do produto na conta da Multi, com split para a subconta do
+// lojista. O restante (taxa da plataforma) fica na conta principal.
+async function createProductPaymentLink({ tenantId, tenantName, plan, ad, product, groupNumber }) {
+  const item = ad || product;
+  const amount = Number(item.price_cents || 0);
+  if (!Number.isInteger(amount) || amount <= 0) {
+    const err = new Error('Defina um preço maior que zero no anúncio para gerar o link de pagamento.');
+    err.code = 'price_missing';
+    throw err;
+  }
+  if (!OPENPIX_APP_ID) {
+    const err = new Error('OpenPix/Woovi da plataforma não configurada (OPENPIX_APP_ID) — nenhum link foi gerado.');
+    err.code = 'openpix_not_configured';
+    throw err;
+  }
+  const account = await ensureSubaccount(tenantId, tenantName);
+  const feePct = platformFeePctFor(plan, account);
+  const feeCents = Math.round(amount * feePct / 100);
+  const sellerCents = amount - feeCents;
+  if (sellerCents <= 0) throw new Error('Preço muito baixo para a taxa da plataforma — aumente o preço do produto.');
+  const correlationID = 'md-prod-' + tenantId + '-' + crypto.randomUUID();
+  let data;
+  try {
+    data = await wooviRequest('POST', '/api/v1/charge', {
+      correlationID,
+      value: amount,
+      comment: asciiComment((ad ? ad.title : product.name) + ' - ' + (tenantName || 'loja')),
+      splits: [{ pixKey: account.pix_key, value: sellerCents, splitType: 'SPLIT_SUB_ACCOUNT' }],
+    });
+  } catch (e) {
+    if (e.woovi) {
+      e.message += ' Se a mensagem for de funcionalidade não habilitada, o split/subconta precisa ser habilitado pelo suporte da Woovi na conta da Multi.';
+    }
+    throw e;
+  }
+  const charge = data && data.charge ? data.charge : null;
+  if (!charge || !charge.paymentLinkUrl) {
+    throw new Error('A Woovi não retornou o link de pagamento — tente novamente.');
+  }
+  const r = await query(
+    `INSERT INTO product_payment_charges (tenant_id, ad_id, product_id, correlation_id, payment_link_url, br_code, amount_cents, platform_fee_pct, platform_fee_cents, seller_amount_cents, subaccount_pix_key, group_number)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
+    [tenantId, ad ? ad.id : null, product ? product.id : null, correlationID,
+     charge.paymentLinkUrl, charge.brCode || null, amount, feePct, feeCents, sellerCents,
+     account.pix_key, groupNumber || null]);
+  if (ad) {
+    await query('UPDATE ad_catalog SET payment_link_url=$1, payment_correlation_id=$2 WHERE id=$3 AND tenant_id=$4',
+      [charge.paymentLinkUrl, correlationID, ad.id, tenantId]);
+  }
+  if (product) {
+    await query('UPDATE products SET payment_link_url=$1, payment_correlation_id=$2 WHERE id=$3 AND tenant_id=$4',
+      [charge.paymentLinkUrl, correlationID, product.id, tenantId]);
+  }
+  const row = r.rows[0];
+  return {
+    correlation_id: correlationID, payment_link_url: charge.paymentLinkUrl,
+    br_code: charge.brCode || null, amount_cents: amount,
+    platform_fee_pct: feePct, platform_fee_cents: feeCents,
+    seller_amount_cents: sellerCents, status: row.status,
+    account: 'platform_split',
+    note: 'Recebimento processado pela Multi (conta Woovi da plataforma) com split: '
+      + brlText(sellerCents) + ' para a sua subconta e ' + brlText(feeCents)
+      + ' de taxa da plataforma (' + feePct + '%).',
+  };
+}
+
 const AI_GROUP_COLS = 'id, connection_id, name, group_jid, niche, member_count, ai_posts_enabled, ai_replies_enabled, ai_moderation_enabled, ai_instructions, ai_forbidden_words, ai_moderation_action, ai_reply_cooldown_minutes';
 function forbiddenWords(group) {
   return String(group.ai_forbidden_words || '').split(/[,\n;]+/).map((w) => w.trim().toLowerCase()).filter(Boolean).slice(0, 100);
@@ -1421,8 +1998,74 @@ async function handle(req, res) {
         }
         return send(res, 200, { received: true });
       }
-      // Pix avulso (cobrança única), como já existia.
+      // Saque de subconta: confirmação/falha do movimento (melhor esforço —
+      // o payload nem sempre traz o nosso identificador).
+      if (eventName === 'OPENPIX:MOVEMENT_CONFIRMED' || eventName === 'OPENPIX:MOVEMENT_FAILED') {
+        await ensurePhotoAdSchema();
+        const rawText = raw.toString('utf8');
+        const idMatch = rawText.match(/md-withdraw-(\d+)/);
+        if (idMatch) {
+          if (eventName === 'OPENPIX:MOVEMENT_CONFIRMED') {
+            await query("UPDATE tenant_withdrawals SET status='sent', detail=NULL, updated_at=now() WHERE id=$1", [idMatch[1]]);
+          } else {
+            await query("UPDATE tenant_withdrawals SET detail=$1, updated_at=now() WHERE id=$2",
+              ['Woovi informou falha no saque (MOVEMENT_FAILED) — confira a chave Pix e tente de novo.', idMatch[1]]);
+          }
+        }
+        return send(res, 200, { received: true });
+      }
+      // Cobrança de produto com split (link divulgado nos grupos): reconhece
+      // pelo correlationID e registra a venda; com group_number de afiliado,
+      // credita a comissão dele (idempotente pelo correlationID).
       const charge = event.charge || (event.pix && event.pix.charge) || {};
+      if (charge.correlationID && (eventName === 'OPENPIX:CHARGE_COMPLETED' || eventName === 'OPENPIX:CHARGE_EXPIRED' || charge.status === 'COMPLETED')) {
+        await ensurePhotoAdSchema();
+        const pc = await query('SELECT * FROM product_payment_charges WHERE correlation_id=$1', [String(charge.correlationID)]);
+        if (pc.rows.length) {
+          const row = pc.rows[0];
+          if (eventName === 'OPENPIX:CHARGE_EXPIRED' && row.status === 'pending') {
+            await query("UPDATE product_payment_charges SET status='expired', updated_at=now() WHERE id=$1", [row.id]);
+            return send(res, 200, { received: true });
+          }
+          if (eventName === 'OPENPIX:CHARGE_COMPLETED' || charge.status === 'COMPLETED') {
+            await query("UPDATE product_payment_charges SET status='paid', paid_at=COALESCE(paid_at, now()), updated_at=now() WHERE id=$1", [row.id]);
+            let title = 'Produto';
+            let commissionBase = null;
+            if (row.ad_id) {
+              const ad = await query('SELECT title, commission_base_cents FROM ad_catalog WHERE id=$1 AND tenant_id=$2', [row.ad_id, row.tenant_id]);
+              if (ad.rows.length) { title = ad.rows[0].title; commissionBase = ad.rows[0].commission_base_cents; }
+            } else if (row.product_id) {
+              const pr = await query('SELECT name FROM products WHERE id=$1 AND tenant_id=$2', [row.product_id, row.tenant_id]);
+              if (pr.rows.length) title = pr.rows[0].name;
+            }
+            let affiliate = null;
+            if (row.group_number) {
+              await ensureAffiliateSchema();
+              const af = await query('SELECT * FROM affiliates WHERE tenant_id=$1 AND group_number=$2', [row.tenant_id, row.group_number]);
+              affiliate = af.rows[0] || null;
+            }
+            const sale = await query(
+              `INSERT INTO product_sales (tenant_id, ad_id, product_id, affiliate_id, group_number, correlation_id, product_title, amount_cents, platform_fee_cents, seller_amount_cents)
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+               ON CONFLICT (correlation_id) DO NOTHING RETURNING id`,
+              [row.tenant_id, row.ad_id, row.product_id, affiliate ? affiliate.id : null,
+               row.group_number, row.correlation_id, title, row.amount_cents,
+               row.platform_fee_cents, row.seller_amount_cents]);
+            if (sale.rows.length && affiliate) {
+              const pct = Number(affiliate.commission_pct);
+              const base = commissionBase !== null && commissionBase !== undefined ? commissionBase : row.amount_cents;
+              await query(
+                `INSERT INTO affiliate_sales (tenant_id, affiliate_id, ad_id, marketplace, external_order_id, product_title, sale_amount_cents, commission_pct, commission_cents, status, sold_at)
+                 VALUES ($1,$2,$3,'outro',$4,$5,$6,$7,$8,'confirmed',now())
+                 ON CONFLICT (tenant_id, external_order_id) WHERE external_order_id IS NOT NULL AND external_order_id <> '' DO NOTHING`,
+                [row.tenant_id, affiliate.id, row.ad_id, 'woovi:' + row.correlation_id, title,
+                 row.amount_cents, pct, Math.round(base * pct / 100)]);
+            }
+            return send(res, 200, { received: true });
+          }
+        }
+      }
+      // Pix avulso de assinatura (cobrança única), como já existia.
       const completed = eventName === 'OPENPIX:CHARGE_COMPLETED' || charge.status === 'COMPLETED';
       if (completed && charge.correlationID) {
         await ensurePaymentsSchema();
@@ -1807,6 +2450,460 @@ async function handle(req, res) {
     } catch (e) { return serverError(res, e); }
   }
 
+  // --- Anúncio a partir de foto + recebimentos com split Woovi ---
+  // Sessão + CSRF + telefone já garantidos pela guarda /api/* acima.
+  const photoRoute = p === '/api/ads/from-photo' || p === '/api/ads/from-photo/analyze'
+    || /^\/api\/ads\/\d+\/(media|creative|video|payment-link)$/.test(p)
+    || p.startsWith('/api/ad-media/') || p === '/api/receiving'
+    || p.startsWith('/api/receiving/') || /^\/api\/products\/\d+\/payment-link$/.test(p)
+    || /^\/api\/admin\/tenants\/\d+\/fees$/.test(p);
+  if (photoRoute) {
+    if (!requireDb(res)) return;
+    const tid = req.session.tenantId;
+    const tenantName = req.session.tenant && req.session.tenant.name;
+    const plan = req.session.tenant && req.session.tenant.plan;
+    try {
+      await ensureAffiliateSchema();
+      await ensurePhotoAdSchema();
+
+      // Foto -> anúncio editável (visão BYOK). Sem IA: erro honesto.
+      if (p === '/api/ads/from-photo/analyze' && method === 'POST') {
+        const body = await readJson(req, 16 * 1024 * 1024);
+        const photo = parsePhotoInput(body);
+        if (photo.error) return send(res, 400, { error: photo.error });
+        const ai = await tenantAi(tid);
+        if (!ai) {
+          return send(res, 409, {
+            error: 'Nenhuma IA conectada: conecte sua chave de IA (BYOK) na seção IA dos grupos para analisar a foto. Nenhum anúncio foi inventado.',
+            code: 'ai_not_connected',
+          });
+        }
+        const model = ai.conn.vision_model || ai.conn.model || 'gpt-4o-mini';
+        const system = 'Você analisa a foto de um produto para um lojista brasileiro e responde SOMENTE com JSON válido, sem markdown. '
+          + 'Formato: {"title": string, "description": string, "price_cents": number|null, "category": string, "post_text": string, "motion_prompt": string}. '
+          + 'title: nome curto e vendável do produto. description: descrição de venda em português, só com o que dá para ver na foto. '
+          + 'price_cents: preço em centavos SOMENTE se houver preço visível e legível na foto; senão null — nunca invente preço. '
+          + 'category: categoria/nicho curto. post_text: texto pronto de post para grupo de WhatsApp, sem link e sem preço inventado. '
+          + 'motion_prompt: prompt curto, em português, descrevendo o movimento de câmera para um vídeo de anúncio a partir desta foto.';
+        let out;
+        try {
+          out = await callAiProvider(ai.conn, ai.apiKey, system, '', 90000, {
+            model, temperature: 0.4,
+            userContent: [
+              { type: 'text', text: 'Analise esta foto de produto e gere o anúncio em JSON.' },
+              { type: 'image_url', image_url: { url: 'data:' + photo.mime + ';base64,' + photo.buffer.toString('base64') } },
+            ],
+          });
+        } catch (e) {
+          console.error('[foto] análise falhou:', e.message);
+          return send(res, 502, { error: 'Falha ao chamar a IA de visão do cliente — confira provedor, modelo de visão (' + model + ') e chave, e tente novamente.' });
+        }
+        let parsed = null;
+        try {
+          const start = out.indexOf('{'); const end = out.lastIndexOf('}');
+          parsed = JSON.parse(out.slice(start, end + 1));
+        } catch (e) { parsed = null; }
+        if (!parsed || !String(parsed.title || '').trim()) {
+          return send(res, 502, { error: 'A IA não retornou um anúncio válido a partir da foto — tente outra foto ou outro modelo de visão.' });
+        }
+        const price = Number.isInteger(parsed.price_cents) && parsed.price_cents > 0 ? parsed.price_cents : null;
+        return send(res, 200, {
+          draft: {
+            title: String(parsed.title).trim().slice(0, 200),
+            description: String(parsed.description || '').slice(0, 2000),
+            price_cents: price,
+            category: String(parsed.category || '').trim().slice(0, 80) || null,
+            post_text: String(parsed.post_text || '').slice(0, 2000),
+            motion_prompt: String(parsed.motion_prompt || '').slice(0, 1000),
+          },
+          model, ai: true,
+          note: 'Gerado pela sua IA (BYOK, custo no seu provedor). Revise os campos antes de salvar'
+            + (price === null ? '; nenhum preço visível na foto, então o preço ficou vazio.' : '.'),
+        });
+      }
+
+      // Salvar anúncio da foto (+ produto opcional, criativo, vídeo, link).
+      if (p === '/api/ads/from-photo' && method === 'POST') {
+        const body = await readJson(req, 16 * 1024 * 1024);
+        const photo = parsePhotoInput(body);
+        if (photo.error) return send(res, 400, { error: photo.error });
+        const title = typeof body.title === 'string' ? body.title.trim() : '';
+        if (title.length < 1 || title.length > 200) return send(res, 400, { error: 'Título do anúncio obrigatório (1 a 200 caracteres)' });
+        const priceCents = body.price_cents === null || body.price_cents === undefined ? 0 : body.price_cents;
+        if (!Number.isInteger(priceCents) || priceCents < 0) return send(res, 400, { error: 'Preço inválido (centavos, >= 0)' });
+        const marketplace = body.marketplace === undefined ? 'outro' : body.marketplace;
+        if (!AFFILIATE_MARKETPLACES.includes(marketplace)) return send(res, 400, { error: 'Marketplace inválido (shopee, tiktok, mercado_livre ou outro)' });
+        if (body.product_url && !isHttpUrl(body.product_url)) return send(res, 400, { error: 'URL do produto inválida — use http:// ou https://' });
+        const creative = body.creative || {};
+        const wantImage = creative.image !== false && body.creative_choice !== 'video';
+        const wantVideo = !!(body.video && body.video.enabled) || body.creative_choice === 'video' || body.creative_choice === 'both';
+        const formats = Array.isArray(creative.formats) && creative.formats.length
+          ? creative.formats.filter((f) => ['square', 'story'].includes(f)) : ['square', 'story'];
+        const style = CREATIVE_STYLES.includes(creative.style) ? creative.style : 'classic';
+        const adR = await query(
+          `INSERT INTO ad_catalog (tenant_id, title, description, product_url, marketplace, price_cents, category, post_text)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+          [tid, title, typeof body.description === 'string' ? body.description.slice(0, 2000) : null,
+           body.product_url || null, marketplace, priceCents,
+           typeof body.category === 'string' ? body.category.trim().slice(0, 80) || null : null,
+           typeof body.post_text === 'string' ? body.post_text.slice(0, 2000) : null]);
+        const ad = adR.rows[0];
+        let product = null;
+        if (body.create_product === true) {
+          const pr = await query(
+            `INSERT INTO products (tenant_id, name, description, price_cents, type, category, post_text)
+             VALUES ($1,$2,$3,$4,'physical',$5,$6) RETURNING id, name, description, price_cents, type, image_url, active, category, post_text, payment_link_url, created_at`,
+            [tid, title, ad.description, priceCents, ad.category, ad.post_text]);
+          product = pr.rows[0];
+        }
+        const media = [];
+        const errors = {};
+        const photoMedia = await insertMedia({
+          tenant_id: tid, ad_id: ad.id, product_id: product ? product.id : null,
+          kind: 'photo', mime_type: photo.mime, data: photo.buffer,
+        });
+        media.push(mediaPublic(photoMedia));
+        if (wantImage) {
+          for (const format of formats) {
+            try {
+              const made = await generateCreative({
+                tenantId: tid, ad, productId: product ? product.id : null,
+                photoBuffer: photo.buffer, format, style,
+                cta: creative.cta, brand: creative.brand || tenantName,
+              });
+              media.push(mediaPublic(made));
+            } catch (e) { errors.creative = e.message; }
+          }
+        }
+        let video = null;
+        if (wantVideo) {
+          const v = body.video || {};
+          const duration = [4, 6, 8, 10, 15].includes(Number(v.duration_seconds)) ? Number(v.duration_seconds) : 8;
+          const aspect = v.aspect === 'square' ? 'square' : 'story';
+          const prompt = typeof v.prompt === 'string' && v.prompt.trim()
+            ? v.prompt.trim().slice(0, 1000) : defaultMotionPrompt(ad);
+          try {
+            video = mediaPublic(await startVideoGeneration({
+              tenantId: tid, ad, productId: product ? product.id : null, prompt, duration, aspect,
+            }));
+            media.push(video);
+          } catch (e) { errors.video = e.message; }
+        }
+        let payment = null;
+        if (body.generate_payment_link === true) {
+          try {
+            payment = await createProductPaymentLink({
+              tenantId: tid, tenantName, plan, ad, product,
+              groupNumber: Number.isInteger(body.group_number) && body.group_number > 0 ? body.group_number : null,
+            });
+            ad.payment_link_url = payment.payment_link_url;
+            ad.payment_correlation_id = payment.correlation_id;
+            if (product) product.payment_link_url = payment.payment_link_url;
+          } catch (e) { errors.payment = e.message; }
+        }
+        return send(res, 201, { ad, product, media, video, payment, errors });
+      }
+
+      const adMediaMatch = p.match(/^\/api\/ads\/(\d+)\/media$/);
+      if (adMediaMatch && method === 'GET') {
+        const ad = await query('SELECT id FROM ad_catalog WHERE id=$1 AND tenant_id=$2', [adMediaMatch[1], tid]);
+        if (!ad.rows.length) return send(res, 404, { error: 'Anúncio não encontrado' });
+        const r = await query(
+          `SELECT ${MEDIA_COLS} FROM ad_media WHERE tenant_id=$1 AND ad_id=$2 ORDER BY created_at DESC, id DESC LIMIT 50`,
+          [tid, adMediaMatch[1]]);
+        return send(res, 200, { media: r.rows.map(mediaPublic) });
+      }
+      const adCreativeMatch = p.match(/^\/api\/ads\/(\d+)\/creative$/);
+      if (adCreativeMatch && method === 'POST') {
+        const body = await readJson(req, 256 * 1024);
+        const adR = await query('SELECT * FROM ad_catalog WHERE id=$1 AND tenant_id=$2', [adCreativeMatch[1], tid]);
+        if (!adR.rows.length) return send(res, 404, { error: 'Anúncio não encontrado' });
+        const photo = await latestAdPhoto(tid, adCreativeMatch[1]);
+        if (!photo || !photo.data) return send(res, 409, { error: 'Este anúncio não tem foto guardada — crie o anúncio a partir de uma foto para gerar o criativo.' });
+        const format = body.format === 'story' ? 'story' : 'square';
+        try {
+          const made = await generateCreative({
+            tenantId: tid, ad: adR.rows[0], productId: photo.product_id,
+            photoBuffer: Buffer.from(photo.data), format,
+            style: body.style, cta: body.cta, brand: body.brand || tenantName,
+          });
+          return send(res, 201, { media: mediaPublic(made) });
+        } catch (e) { return send(res, 502, { error: e.message }); }
+      }
+      const adVideoMatch = p.match(/^\/api\/ads\/(\d+)\/video$/);
+      if (adVideoMatch && method === 'POST') {
+        const body = await readJson(req, 256 * 1024);
+        const adR = await query('SELECT * FROM ad_catalog WHERE id=$1 AND tenant_id=$2', [adVideoMatch[1], tid]);
+        if (!adR.rows.length) return send(res, 404, { error: 'Anúncio não encontrado' });
+        const photo = await latestAdPhoto(tid, adVideoMatch[1]);
+        if (!photo) return send(res, 409, { error: 'Este anúncio não tem foto guardada — crie o anúncio a partir de uma foto para gerar o vídeo.' });
+        const duration = [4, 6, 8, 10, 15].includes(Number(body.duration_seconds)) ? Number(body.duration_seconds) : 8;
+        const aspect = body.aspect === 'square' ? 'square' : 'story';
+        const prompt = typeof body.prompt === 'string' && body.prompt.trim()
+          ? body.prompt.trim().slice(0, 1000) : defaultMotionPrompt(adR.rows[0]);
+        try {
+          const media = await startVideoGeneration({
+            tenantId: tid, ad: adR.rows[0], productId: photo.product_id, prompt, duration, aspect,
+          });
+          return send(res, 202, { media: mediaPublic(media), note: 'Vídeo gerando no seu provedor (BYOK, custo na sua chave). Pode levar minutos; o status atualiza na tela.' });
+        } catch (e) {
+          return send(res, e.code === 'video_not_connected' ? 409 : 502, { error: e.message, code: e.code || null });
+        }
+      }
+      const adPayMatch = p.match(/^\/api\/ads\/(\d+)\/payment-link$/);
+      const productPayMatch = p.match(/^\/api\/products\/(\d+)\/payment-link$/);
+      if ((adPayMatch || productPayMatch) && method === 'POST') {
+        const body = await readJson(req, 256 * 1024);
+        let ad = null; let product = null;
+        if (adPayMatch) {
+          const r = await query('SELECT * FROM ad_catalog WHERE id=$1 AND tenant_id=$2', [adPayMatch[1], tid]);
+          if (!r.rows.length) return send(res, 404, { error: 'Anúncio não encontrado' });
+          ad = r.rows[0];
+        } else {
+          const r = await query('SELECT * FROM products WHERE id=$1 AND tenant_id=$2', [productPayMatch[1], tid]);
+          if (!r.rows.length) return send(res, 404, { error: 'Produto não encontrado' });
+          product = r.rows[0];
+        }
+        try {
+          const payment = await createProductPaymentLink({
+            tenantId: tid, tenantName, plan, ad, product,
+            groupNumber: Number.isInteger(body.group_number) && body.group_number > 0 ? body.group_number : null,
+          });
+          return send(res, 201, { payment });
+        } catch (e) {
+          const code = ['price_missing', 'pix_key_missing'].includes(e.code) ? 400
+            : e.code === 'openpix_not_configured' ? 503 : 502;
+          return send(res, code, { error: e.message, code: e.code || null });
+        }
+      }
+      // Mídia guardada: rota autenticada e isolada por tenant (id UUID).
+      const mediaMatch = p.match(/^\/api\/ad-media\/([0-9a-fA-F-]{36})$/);
+      if (mediaMatch && method === 'GET') {
+        const r = await query(
+          `SELECT ${MEDIA_COLS}, data FROM ad_media WHERE public_id=$1 AND tenant_id=$2`,
+          [mediaMatch[1], tid]);
+        if (!r.rows.length || !r.rows[0].data) return send(res, 404, { error: 'Mídia não encontrada' });
+        const row = r.rows[0];
+        const buf = Buffer.from(row.data);
+        const ext = row.mime_type === 'image/png' ? 'png' : row.mime_type === 'image/webp' ? 'webp'
+          : row.mime_type.startsWith('video/') ? 'mp4' : 'jpg';
+        const headers = {
+          'Content-Type': row.mime_type,
+          'Cache-Control': 'private, max-age=3600',
+          'Accept-Ranges': 'bytes',
+        };
+        if (url.searchParams.get('download') === '1') {
+          headers['Content-Disposition'] = 'attachment; filename="anuncio-' + row.kind + '-' + row.id + '.' + ext + '"';
+        }
+        const range = String(req.headers.range || '').match(/^bytes=(\d*)-(\d*)$/);
+        if (range && (range[1] || range[2])) {
+          const start = range[1] ? Number(range[1]) : Math.max(0, buf.length - Number(range[2]));
+          const end = range[1] && range[2] ? Math.min(Number(range[2]), buf.length - 1) : buf.length - 1;
+          if (start > end || start >= buf.length) {
+            res.writeHead(416, { 'Content-Range': 'bytes */' + buf.length });
+            return res.end();
+          }
+          headers['Content-Range'] = 'bytes ' + start + '-' + end + '/' + buf.length;
+          headers['Content-Length'] = end - start + 1;
+          res.writeHead(206, headers);
+          return res.end(buf.subarray(start, end + 1));
+        }
+        headers['Content-Length'] = buf.length;
+        res.writeHead(200, headers);
+        return res.end(buf);
+      }
+
+      // --- Recebimentos: subconta, saldo, taxas e saque ---
+      if (p === '/api/receiving' && method === 'GET') {
+        const account = await paymentAccount(tid);
+        const ledger = await localLedger(tid);
+        let balance = null; let balanceError = null;
+        if (account && account.pix_key && account.status === 'active' && OPENPIX_APP_ID) {
+          try { balance = await subaccountBalanceCents(account); }
+          catch (e) { balanceError = e.message; }
+        }
+        const withdrawals = await query(
+          'SELECT id, amount_cents, fee_cents, net_cents, pix_key, status, detail, created_at, updated_at FROM tenant_withdrawals WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 30',
+          [tid]);
+        const sales = await query(
+          'SELECT id, product_title, amount_cents, platform_fee_cents, seller_amount_cents, group_number, sold_at FROM product_sales WHERE tenant_id=$1 ORDER BY sold_at DESC LIMIT 30',
+          [tid]);
+        return send(res, 200, {
+          configured: !!OPENPIX_APP_ID,
+          account: account ? {
+            pix_key: account.pix_key, pix_key_type: account.pix_key_type,
+            subaccount_name: account.subaccount_name, status: account.status,
+            status_detail: account.status_detail,
+          } : null,
+          platform_fee_pct: platformFeePctFor(plan, account),
+          withdrawal_fee_cents: withdrawalFeeFor(account),
+          balance_cents: balance, balance_error: balanceError,
+          ledger, withdrawals: withdrawals.rows, sales: sales.rows,
+          note: 'O recebimento dos seus produtos é processado pela Multi (conta Woovi da plataforma) com split para a sua subconta. Você não precisa de conta Woovi própria; o saque vai para a sua chave Pix cadastrada.',
+        });
+      }
+      if (p === '/api/receiving' && (method === 'PUT' || method === 'POST')) {
+        if (req.session.role !== 'owner' && !req.session.is_admin) {
+          return send(res, 403, { error: 'Só o dono da conta pode cadastrar a chave Pix de recebimento' });
+        }
+        const body = await readJson(req, 256 * 1024);
+        const checked = validPixKey(body.pix_key, body.pix_key_type);
+        if (!checked) return send(res, 400, { error: 'Chave Pix inválida — confira o tipo e o valor (CPF/CNPJ, e-mail, telefone ou chave aleatória)' });
+        const name = typeof body.subaccount_name === 'string' && body.subaccount_name.trim()
+          ? body.subaccount_name.trim().slice(0, 120) : (tenantName || null);
+        const current = await paymentAccount(tid);
+        const keyChanged = !current || current.pix_key !== checked.key;
+        await query(
+          `INSERT INTO tenant_payment_accounts (tenant_id, pix_key, pix_key_type, subaccount_name, status)
+           VALUES ($1,$2,$3,$4,'pending')
+           ON CONFLICT (tenant_id) DO UPDATE SET pix_key=EXCLUDED.pix_key, pix_key_type=EXCLUDED.pix_key_type,
+             subaccount_name=EXCLUDED.subaccount_name,
+             status=CASE WHEN tenant_payment_accounts.pix_key IS DISTINCT FROM EXCLUDED.pix_key THEN 'pending' ELSE tenant_payment_accounts.status END,
+             updated_at=now()`,
+          [tid, checked.key, checked.type, name]);
+        if (!OPENPIX_APP_ID) {
+          return send(res, 200, {
+            saved: true, status: 'pending',
+            note: 'Chave Pix guardada. A OpenPix/Woovi da plataforma ainda não está configurada (OPENPIX_APP_ID), então a subconta será criada quando ela for ligada.',
+          });
+        }
+        try {
+          const account = await ensureSubaccount(tid, tenantName);
+          return send(res, 200, {
+            saved: true, status: account.status, pix_key: account.pix_key,
+            note: 'Subconta criada/vinculada na conta Woovi da Multi. As vendas dos seus produtos caem nela via split; o saque vai para esta chave Pix.',
+          });
+        } catch (e) {
+          return send(res, 502, { error: 'Chave Pix guardada, mas a subconta não foi criada agora: ' + e.message, saved: true, status: 'error' });
+        }
+      }
+      const withdrawRetry = p.match(/^\/api\/receiving\/withdrawals\/(\d+)\/retry$/);
+      if ((p === '/api/receiving/withdraw' && method === 'POST') || (withdrawRetry && method === 'POST')) {
+        if (req.session.role !== 'owner' && !req.session.is_admin) {
+          return send(res, 403, { error: 'Só o dono da conta pode sacar' });
+        }
+        const body = await readJson(req, 256 * 1024);
+        let withdrawal = null;
+        if (withdrawRetry) {
+          const r = await query('SELECT * FROM tenant_withdrawals WHERE id=$1 AND tenant_id=$2', [withdrawRetry[1], tid]);
+          if (!r.rows.length) return send(res, 404, { error: 'Saque não encontrado' });
+          withdrawal = r.rows[0];
+          if (withdrawal.status !== 'fee_debited') {
+            return send(res, 409, { error: 'Este saque não está aguardando nova tentativa (status: ' + withdrawal.status + ')' });
+          }
+        } else {
+          const account = await paymentAccount(tid);
+          if (!account || !account.pix_key) {
+            return send(res, 400, { error: 'Cadastre sua chave Pix em Recebimentos antes de sacar.' });
+          }
+          if (!OPENPIX_APP_ID) {
+            return send(res, 503, { error: 'OpenPix/Woovi da plataforma não configurada (OPENPIX_APP_ID) — nenhum saque foi feito.' });
+          }
+          let active;
+          try { active = await ensureSubaccount(tid, tenantName); }
+          catch (e) { return send(res, 502, { error: e.message }); }
+          let balance = null;
+          try { balance = await subaccountBalanceCents(active); } catch (e) { balance = null; }
+          if (balance === null) balance = (await localLedger(tid)).estimated_balance_cents;
+          const amount = body.amount_cents === undefined || body.amount_cents === null
+            ? balance : body.amount_cents;
+          if (!Number.isInteger(amount) || amount <= 0) {
+            return send(res, 400, { error: 'Informe um valor de saque maior que zero (centavos). Saldo atual: ' + brlText(balance) + '.' });
+          }
+          if (amount > balance) {
+            return send(res, 400, { error: 'Valor acima do saldo da subconta (' + brlText(balance) + ').' });
+          }
+          const fee = withdrawalFeeFor(active);
+          const net = amount - fee;
+          if (net <= 0) {
+            return send(res, 400, { error: 'O valor precisa ser maior que a taxa de saque de ' + brlText(fee) + '.' });
+          }
+          if (body.confirm !== true) {
+            return send(res, 200, {
+              confirm_required: true, amount_cents: amount, fee_cents: fee, net_cents: net,
+              pix_key: active.pix_key, balance_cents: balance,
+              note: 'Confira: saque de ' + brlText(amount) + ' da subconta, taxa de saque de '
+                + brlText(fee) + ', você recebe ' + brlText(net) + ' na chave Pix ' + active.pix_key + '.',
+            });
+          }
+          const ins = await query(
+            `INSERT INTO tenant_withdrawals (tenant_id, amount_cents, fee_cents, net_cents, pix_key, status)
+             VALUES ($1,$2,$3,$4,$5,'requested') RETURNING *`,
+            [tid, amount, fee, net, active.pix_key]);
+          withdrawal = ins.rows[0];
+          if (fee > 0) {
+            try {
+              await wooviRequest('POST',
+                '/api/v1/subaccount/' + encodeURIComponent(active.pix_key) + '/debit',
+                { value: fee, description: 'md-withdraw-' + withdrawal.id + ' taxa de saque' });
+            } catch (e) {
+              await query("UPDATE tenant_withdrawals SET status='failed', detail=$1, updated_at=now() WHERE id=$2",
+                [('Taxa de saque não debitada: ' + e.message).slice(0, 500), withdrawal.id]);
+              return send(res, 502, { error: 'Não foi possível debitar a taxa de saque da subconta — nenhum saque foi feito. ' + e.message });
+            }
+            const upd = await query(
+              "UPDATE tenant_withdrawals SET status='fee_debited', updated_at=now() WHERE id=$1 RETURNING *",
+              [withdrawal.id]);
+            withdrawal = upd.rows[0];
+          }
+        }
+        try {
+          await wooviRequest('POST',
+            '/api/v1/subaccount/' + encodeURIComponent(withdrawal.pix_key) + '/withdraw',
+            { value: withdrawal.net_cents });
+        } catch (e) {
+          await query('UPDATE tenant_withdrawals SET detail=$1, updated_at=now() WHERE id=$2',
+            [e.message.slice(0, 500), withdrawal.id]);
+          return send(res, 502, {
+            error: 'A taxa de saque já foi debitada da subconta, mas o saque não saiu agora: ' + e.message
+              + ' Tente de novo pelo botão de nova tentativa — a taxa não será debitada outra vez.',
+            withdrawal_id: withdrawal.id, status: 'fee_debited',
+          });
+        }
+        const done = await query(
+          "UPDATE tenant_withdrawals SET status='sent', detail=NULL, updated_at=now() WHERE id=$1 RETURNING *",
+          [withdrawal.id]);
+        return send(res, 200, {
+          withdrawal: done.rows[0],
+          note: 'Saque enviado para a chave Pix ' + withdrawal.pix_key + ': ' + brlText(withdrawal.net_cents)
+            + ' (taxa de saque de ' + brlText(withdrawal.fee_cents) + ' já descontada). A confirmação final chega pelo webhook da Woovi.',
+        });
+      }
+      // Taxas por tenant: só o administrador da plataforma ajusta.
+      const feesMatch = p.match(/^\/api\/admin\/tenants\/(\d+)\/fees$/);
+      if (feesMatch && (method === 'PUT' || method === 'PATCH')) {
+        if (!req.session.is_admin) return send(res, 403, { error: 'Acesso restrito — área do administrador' });
+        const body = await readJson(req, 256 * 1024);
+        const pct = body.platform_fee_pct === undefined ? undefined : body.platform_fee_pct;
+        const wfee = body.withdrawal_fee_cents === undefined ? undefined : body.withdrawal_fee_cents;
+        if (pct !== undefined && pct !== null && (!Number.isFinite(Number(pct)) || Number(pct) < 0 || Number(pct) > 100)) {
+          return send(res, 400, { error: 'platform_fee_pct inválido (0 a 100 ou null para o padrão do plano)' });
+        }
+        if (wfee !== undefined && wfee !== null && (!Number.isInteger(wfee) || wfee < 0)) {
+          return send(res, 400, { error: 'withdrawal_fee_cents inválido (centavos >= 0 ou null para o padrão)' });
+        }
+        const tenant = await query('SELECT id, plan FROM tenants WHERE id=$1', [feesMatch[1]]);
+        if (!tenant.rows.length) return send(res, 404, { error: 'Conta não encontrada' });
+        const cur = await paymentAccount(Number(feesMatch[1]));
+        await query(
+          `INSERT INTO tenant_payment_accounts (tenant_id, platform_fee_pct, withdrawal_fee_cents)
+           VALUES ($1,$2,$3)
+           ON CONFLICT (tenant_id) DO UPDATE SET platform_fee_pct=EXCLUDED.platform_fee_pct,
+             withdrawal_fee_cents=EXCLUDED.withdrawal_fee_cents, updated_at=now()`,
+          [feesMatch[1],
+           pct === undefined ? (cur ? cur.platform_fee_pct : null) : pct,
+           wfee === undefined ? (cur ? cur.withdrawal_fee_cents : null) : wfee]);
+        const account = await paymentAccount(Number(feesMatch[1]));
+        return send(res, 200, {
+          tenant_id: Number(feesMatch[1]),
+          platform_fee_pct: platformFeePctFor(tenant.rows[0].plan, account),
+          withdrawal_fee_cents: withdrawalFeeFor(account),
+        });
+      }
+      return send(res, 404, { error: 'Não encontrado' });
+    } catch (e) { return serverError(res, e); }
+  }
+
   // --- Solução de afiliados (lojista; tenant isolado, CSRF na guarda acima) ---
   // Sem limite de plano nesta base: afiliado não é revendedor (resellers tem
   // limite próprio) e nenhum plano promete teto de afiliados ainda.
@@ -1819,6 +2916,7 @@ async function handle(req, res) {
     const tid = req.session.tenantId;
     try {
       await ensureAffiliateSchema();
+      await ensurePhotoAdSchema();
 
       if (p === '/api/affiliate-program' && method === 'GET') {
         const r = await query('SELECT affiliate_enabled, affiliate_entry_fee_enabled, affiliate_entry_fee_cents FROM tenants WHERE id=$1', [tid]);
@@ -1987,6 +3085,8 @@ async function handle(req, res) {
             else data.commission_base_cents = body.commission_base_cents;
           }
           if (body.active !== undefined) data.active = body.active === true;
+          if (body.category !== undefined) data.category = body.category === null ? null : String(body.category).trim().slice(0, 80) || null;
+          if (body.post_text !== undefined) data.post_text = body.post_text === null ? null : String(body.post_text).slice(0, 2000);
           if (method === 'POST') {
             if (!data.title) return send(res, 400, { error: 'Título do anúncio obrigatório' });
             const keys = Object.keys(data);
@@ -2210,7 +3310,7 @@ async function handle(req, res) {
 
   // --- CRUD genérico (whitelist, tenant isolado, limites de plano no create) ---
   const TABLES = {
-    products: { cols: ['name', 'description', 'price_cents', 'type', 'image_url', 'active'], read: ['id', 'name', 'description', 'price_cents', 'type', 'image_url', 'active', 'created_at'] },
+    products: { cols: ['name', 'description', 'price_cents', 'type', 'image_url', 'active', 'category', 'post_text'], read: ['id', 'name', 'description', 'price_cents', 'type', 'image_url', 'active', 'category', 'post_text', 'payment_link_url', 'payment_correlation_id', 'created_at'] },
     'affiliate-ids': { table: 'affiliate_ids', cols: ['marketplace', 'affiliate_id', 'sub_id'], read: ['id', 'marketplace', 'affiliate_id', 'sub_id', 'created_at'] },
     'whatsapp-connections': { table: 'whatsapp_connections', cols: ['label', 'phone', 'provider'], read: ['id', 'label', 'phone', 'provider', 'status', 'instance_name', 'created_at'] },
     'whatsapp-groups': { table: 'whatsapp_groups', cols: ['connection_id', 'name', 'group_jid', 'niche', 'member_count'], read: ['id', 'connection_id', 'name', 'group_jid', 'niche', 'member_count', 'created_at'] },
@@ -2225,6 +3325,7 @@ async function handle(req, res) {
     const tid = req.session.tenantId;
     try {
       if (table === 'whatsapp_connections') await ensureWhatsappSchema();
+      if (table === 'products') await ensurePhotoAdSchema();
       if (method === 'GET' && !id) {
         const rawLimit = Number(url.searchParams.get('limit') || 100);
         const limit = Number.isFinite(rawLimit) ? Math.min(200, Math.max(1, rawLimit)) : 100;
@@ -2330,7 +3431,8 @@ async function handle(req, res) {
       const where = ['tenant_id=$1'];
       const params = [req.session.tenantId];
       if (status && ['queued', 'sent', 'failed', 'skipped', 'cancelled'].includes(status)) { where.push('status=$2'); params.push(status); }
-      const r = await query(`SELECT id, group_id, post_id, content, link_url, scheduled_at, interval_minutes, priority, status, sent_at, last_error, created_at FROM queue_items WHERE ${where.join(' AND ')} ORDER BY priority DESC, scheduled_at ASC LIMIT 200`, params);
+      await ensurePhotoAdSchema();
+      const r = await query(`SELECT id, group_id, post_id, media_id, content, link_url, scheduled_at, interval_minutes, priority, status, sent_at, last_error, created_at FROM queue_items WHERE ${where.join(' AND ')} ORDER BY priority DESC, scheduled_at ASC LIMIT 200`, params);
       return send(res, 200, r.rows);
     } catch (e) { return serverError(res, e); }
   }
@@ -2346,10 +3448,12 @@ async function handle(req, res) {
       if (content.length < 1 || content.length > 4000) return send(res, 400, { error: 'Conteúdo inválido (1 a 4000 caracteres)' });
       if (!Number.isInteger(interval) || interval < 1 || interval > 30) return send(res, 400, { error: 'Intervalo inválido (1 a 30 minutos)' });
       if (body.link_url !== undefined && body.link_url !== null && body.link_url !== '' && !isHttpUrl(body.link_url)) return send(res, 400, { error: 'URL do link inválida — use http:// ou https://' });
+      const mediaCheck = await validateQueueMedia(req.session.tenantId, body.media_id);
+      if (mediaCheck.error) return send(res, 400, { error: mediaCheck.error });
       let scheduled = new Date();
       if (body.scheduled_at) { const d = new Date(body.scheduled_at); if (!Number.isNaN(d.getTime())) scheduled = d; }
-      const r = await query('INSERT INTO queue_items (tenant_id, group_id, post_id, content, link_url, scheduled_at, interval_minutes, priority) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id, group_id, post_id, content, link_url, scheduled_at, interval_minutes, priority, status, sent_at, created_at',
-        [req.session.tenantId, groupId, body.post_id || null, content, body.link_url || null, scheduled, interval, body.priority === 1 ? 1 : 0]);
+      const r = await query('INSERT INTO queue_items (tenant_id, group_id, post_id, media_id, content, link_url, scheduled_at, interval_minutes, priority) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id, group_id, post_id, media_id, content, link_url, scheduled_at, interval_minutes, priority, status, sent_at, created_at',
+        [req.session.tenantId, groupId, body.post_id || null, mediaCheck.media ? mediaCheck.media.id : null, content, body.link_url || null, scheduled, interval, body.priority === 1 ? 1 : 0]);
       return send(res, 201, r.rows[0]);
     } catch (e) { return serverError(res, e); }
   }
@@ -2466,12 +3570,13 @@ async function handle(req, res) {
       const body = await readJson(req);
       const groupIds = Array.isArray(body.group_ids) ? body.group_ids.filter(isInt).slice(0, 50) : [];
       if (!groupIds.length) return send(res, 400, { error: 'Escolha ao menos um grupo' });
+      await ensurePhotoAdSchema();
       let item = null;
       if (body.source_type === 'ad' && isInt(body.source_id)) {
-        const r = await query('SELECT title AS name, description, price_cents, product_url AS link FROM ad_catalog WHERE id=$1 AND tenant_id=$2', [body.source_id, req.session.tenantId]);
-        if (r.rows.length) item = r.rows[0];
+        const r = await query('SELECT id, title AS name, description, price_cents, product_url, payment_link_url, post_text FROM ad_catalog WHERE id=$1 AND tenant_id=$2', [body.source_id, req.session.tenantId]);
+        if (r.rows.length) item = Object.assign({}, r.rows[0], { link: r.rows[0].payment_link_url || r.rows[0].product_url });
       } else if (body.source_type === 'product' && isInt(body.source_id)) {
-        const r = await query('SELECT name, description, price_cents, NULL AS link FROM products WHERE id=$1 AND tenant_id=$2', [body.source_id, req.session.tenantId]);
+        const r = await query('SELECT id, name, description, price_cents, payment_link_url AS link, post_text FROM products WHERE id=$1 AND tenant_id=$2', [body.source_id, req.session.tenantId]);
         if (r.rows.length) item = r.rows[0];
       }
       if (!item && typeof body.product_name === 'string' && body.product_name.trim()) {
@@ -2480,6 +3585,15 @@ async function handle(req, res) {
       if (!item) return send(res, 400, { error: 'Escolha um anúncio/produto válido' });
       const link = (typeof body.link_url === 'string' && body.link_url.trim()) ? body.link_url.trim() : (item.link || '');
       if (link && !isHttpUrl(link)) return send(res, 400, { error: 'URL do link inválida' });
+      // Mídia do post: a escolhida, ou o criativo/vídeo pronto do anúncio.
+      let media = null;
+      if (body.media_id !== undefined && body.media_id !== null) {
+        const check = await validateQueueMedia(req.session.tenantId, body.media_id);
+        if (check.error) return send(res, 400, { error: check.error });
+        media = check.media;
+      } else if (body.source_type === 'ad' && item.id) {
+        media = await latestReadyMedia(req.session.tenantId, item.id);
+      }
       const groups = await query('SELECT ' + AI_GROUP_COLS + ' FROM whatsapp_groups WHERE tenant_id=$1 AND id = ANY($2::int[])', [req.session.tenantId, groupIds]);
       if (groups.rows.length !== groupIds.length) return send(res, 400, { error: 'Algum grupo não foi encontrado nesta conta' });
       const disabled = groups.rows.filter((g) => !g.ai_posts_enabled);
@@ -2502,7 +3616,7 @@ async function handle(req, res) {
         } else {
           content = templatePost('shop', { produto: item.name, preco: priceStr, link, tom: 'friendly', parcelas: '' });
         }
-        drafts.push({ group_id: g.id, group_name: g.name, content, link_url: link || null });
+        drafts.push({ group_id: g.id, group_name: g.name, content, link_url: link || null, media_id: media ? media.id : null, media_kind: media ? media.kind : null });
       }
       return send(res, 200, {
         drafts, ai: !!ai, fallback: !ai,
@@ -2526,13 +3640,15 @@ async function handle(req, res) {
           return send(res, 400, { error: 'Item inválido: confira grupo e texto (1 a 4000 caracteres)' });
         }
         if (it.link_url && !isHttpUrl(it.link_url)) return send(res, 400, { error: 'URL do link inválida' });
+        const mediaCheck = await validateQueueMedia(req.session.tenantId, it.media_id);
+        if (mediaCheck.error) return send(res, 400, { error: mediaCheck.error });
         const g = await query('SELECT id, ai_posts_enabled FROM whatsapp_groups WHERE id=$1 AND tenant_id=$2', [it.group_id, req.session.tenantId]);
         if (!g.rows.length) return send(res, 400, { error: 'Grupo não encontrado nesta conta' });
         if (!g.rows[0].ai_posts_enabled) return send(res, 409, { error: 'Posts com IA desligados neste grupo' });
         let scheduled = new Date();
         if (it.scheduled_at) { const d = new Date(it.scheduled_at); if (!Number.isNaN(d.getTime())) scheduled = d; }
-        const r = await query('INSERT INTO queue_items (tenant_id, group_id, content, link_url, scheduled_at, interval_minutes, priority) VALUES ($1,$2,$3,$4,$5,$6,0) RETURNING id, group_id, scheduled_at, status',
-          [req.session.tenantId, it.group_id, content, it.link_url || null, scheduled, interval]);
+        const r = await query('INSERT INTO queue_items (tenant_id, group_id, media_id, content, link_url, scheduled_at, interval_minutes, priority) VALUES ($1,$2,$3,$4,$5,$6,$7,0) RETURNING id, group_id, media_id, scheduled_at, status',
+          [req.session.tenantId, it.group_id, mediaCheck.media ? mediaCheck.media.id : null, content, it.link_url || null, scheduled, interval]);
         created.push(r.rows[0]);
       }
       return send(res, 201, { scheduled: created });
@@ -2621,9 +3737,10 @@ async function handle(req, res) {
   if (p === '/api/ai/connection' && method === 'GET') {
     if (!requireDb(res)) return;
     try {
-      const r = await query('SELECT provider, model, base_url, api_key_encrypted IS NOT NULL AS configured, updated_at FROM ai_connections WHERE tenant_id=$1', [req.session.tenantId]);
-      if (!r.rows.length) return send(res, 200, { configured: false, provider: 'openai-compatible', model: 'gpt-4o-mini', base_url: 'https://api.openai.com/v1' });
-      return send(res, 200, r.rows[0]); // a chave NUNCA é devolvida
+      await ensurePhotoAdSchema();
+      const r = await query('SELECT provider, model, vision_model, base_url, api_key_encrypted IS NOT NULL AS configured, video_provider, video_model, video_base_url, video_api_key_encrypted IS NOT NULL AS video_configured, updated_at FROM ai_connections WHERE tenant_id=$1', [req.session.tenantId]);
+      if (!r.rows.length) return send(res, 200, { configured: false, provider: 'openai-compatible', model: 'gpt-4o-mini', vision_model: null, base_url: 'https://api.openai.com/v1', video_provider: null, video_model: null, video_base_url: null, video_configured: false });
+      return send(res, 200, r.rows[0]); // as chaves NUNCA são devolvidas
     } catch (e) { return serverError(res, e); }
   }
   if (p === '/api/ai/connection' && (method === 'PUT' || method === 'POST')) {
@@ -2634,20 +3751,47 @@ async function handle(req, res) {
       const model = typeof body.model === 'string' && body.model.trim() ? body.model.trim().slice(0, 128) : 'gpt-4o-mini';
       const baseUrl = typeof body.base_url === 'string' && body.base_url.trim() ? body.base_url.trim() : 'https://api.openai.com/v1';
       if (!isHttpUrl(baseUrl)) return send(res, 400, { error: 'base_url inválida — use http:// ou https://' });
-      const cur = await query('SELECT api_key_encrypted, api_key_iv, api_key_tag FROM ai_connections WHERE tenant_id=$1', [req.session.tenantId]);
-      let enc = cur.rows.length ? cur.rows[0].api_key_encrypted : null;
-      let iv = cur.rows.length ? cur.rows[0].api_key_iv : null;
-      let tag = cur.rows.length ? cur.rows[0].api_key_tag : null;
+      await ensurePhotoAdSchema();
+      const visionModel = body.vision_model === undefined ? undefined
+        : (String(body.vision_model || '').trim().slice(0, 128) || null);
+      const videoProvider = body.video_provider === undefined ? undefined
+        : (String(body.video_provider || '').trim() || null);
+      if (videoProvider && !VIDEO_PROVIDERS.includes(videoProvider)) {
+        return send(res, 400, { error: 'Provedor de vídeo inválido (gemini-omni, gemini-veo ou openai-compatible)' });
+      }
+      const videoModel = body.video_model === undefined ? undefined
+        : (String(body.video_model || '').trim().slice(0, 128) || null);
+      const videoBase = body.video_base_url === undefined ? undefined
+        : (String(body.video_base_url || '').trim() || null);
+      if (videoBase && !isHttpUrl(videoBase)) return send(res, 400, { error: 'video_base_url inválida — use http:// ou https://' });
+      const cur = await query('SELECT api_key_encrypted, api_key_iv, api_key_tag, vision_model, video_provider, video_model, video_base_url, video_api_key_encrypted, video_api_key_iv, video_api_key_tag FROM ai_connections WHERE tenant_id=$1', [req.session.tenantId]);
+      const curRow = cur.rows[0] || {};
+      let enc = curRow.api_key_encrypted || null;
+      let iv = curRow.api_key_iv || null;
+      let tag = curRow.api_key_tag || null;
+      let venc = curRow.video_api_key_encrypted || null;
+      let viv = curRow.video_api_key_iv || null;
+      let vtag = curRow.video_api_key_tag || null;
       if (body.api_key !== undefined && body.api_key !== null && String(body.api_key).trim() !== '') {
         if (!encryptionKey()) return send(res, 400, { error: 'ENCRYPTION_KEY não configurado no servidor — não é possível guardar a chave de IA com segurança' });
         const e = encryptSecret(String(body.api_key).trim());
         enc = e.enc; iv = e.iv; tag = e.tag;
       }
+      if (body.video_api_key !== undefined && body.video_api_key !== null && String(body.video_api_key).trim() !== '') {
+        if (!encryptionKey()) return send(res, 400, { error: 'ENCRYPTION_KEY não configurado no servidor — não é possível guardar a chave de vídeo com segurança' });
+        const e = encryptSecret(String(body.video_api_key).trim());
+        venc = e.enc; viv = e.iv; vtag = e.tag;
+      }
+      const finalVision = visionModel === undefined ? (curRow.vision_model || null) : visionModel;
+      const finalVideoProvider = videoProvider === undefined ? (curRow.video_provider || null) : videoProvider;
+      const finalVideoModel = videoModel === undefined ? (curRow.video_model || null) : videoModel;
+      const finalVideoBase = videoBase === undefined ? (curRow.video_base_url || null) : videoBase;
       await query(
-        'INSERT INTO ai_connections (tenant_id, provider, model, base_url, api_key_encrypted, api_key_iv, api_key_tag, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,now())' +
-        ' ON CONFLICT (tenant_id) DO UPDATE SET provider=EXCLUDED.provider, model=EXCLUDED.model, base_url=EXCLUDED.base_url, api_key_encrypted=EXCLUDED.api_key_encrypted, api_key_iv=EXCLUDED.api_key_iv, api_key_tag=EXCLUDED.api_key_tag, updated_at=now()',
-        [req.session.tenantId, provider, model, baseUrl, enc, iv, tag]);
-      return send(res, 200, { saved: true, configured: !!enc, provider, model, base_url: baseUrl });
+        'INSERT INTO ai_connections (tenant_id, provider, model, vision_model, base_url, api_key_encrypted, api_key_iv, api_key_tag, video_provider, video_model, video_base_url, video_api_key_encrypted, video_api_key_iv, video_api_key_tag, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,now())' +
+        ' ON CONFLICT (tenant_id) DO UPDATE SET provider=EXCLUDED.provider, model=EXCLUDED.model, vision_model=EXCLUDED.vision_model, base_url=EXCLUDED.base_url, api_key_encrypted=EXCLUDED.api_key_encrypted, api_key_iv=EXCLUDED.api_key_iv, api_key_tag=EXCLUDED.api_key_tag, video_provider=EXCLUDED.video_provider, video_model=EXCLUDED.video_model, video_base_url=EXCLUDED.video_base_url, video_api_key_encrypted=EXCLUDED.video_api_key_encrypted, video_api_key_iv=EXCLUDED.video_api_key_iv, video_api_key_tag=EXCLUDED.video_api_key_tag, updated_at=now()',
+        [req.session.tenantId, provider, model, finalVision, baseUrl, enc, iv, tag,
+         finalVideoProvider, finalVideoModel, finalVideoBase, venc, viv, vtag]);
+      return send(res, 200, { saved: true, configured: !!enc, provider, model, vision_model: finalVision, base_url: baseUrl, video_provider: finalVideoProvider, video_model: finalVideoModel, video_base_url: finalVideoBase, video_configured: !!venc });
     } catch (e) { return serverError(res, e); }
   }
   if (p === '/api/ai/connection' && method === 'DELETE') {
@@ -2816,7 +3960,7 @@ async function runQueueWorker() {
       }
       return;
     }
-    if (useEvolution) await ensureWhatsappSchema();
+    if (useEvolution) { await ensureWhatsappSchema(); await ensurePhotoAdSchema(); }
     const due = await query("SELECT q.*, g.group_jid, g.connection_id, c.instance_name, c.status AS conn_status, t.operating_days, t.operating_start, t.operating_end FROM queue_items q JOIN tenants t ON t.id=q.tenant_id LEFT JOIN whatsapp_groups g ON g.id=q.group_id LEFT JOIN whatsapp_connections c ON c.id=g.connection_id WHERE q.status='queued' AND q.scheduled_at <= now() ORDER BY q.priority DESC, q.scheduled_at ASC LIMIT 20");
     const stateCache = new Map(); // instance_name -> status nesta volta
     for (const item of due.rows) {
@@ -2857,8 +4001,32 @@ async function runQueueWorker() {
           const text = item.link_url && !String(item.content).includes(item.link_url)
             ? item.content + '\n' + item.link_url : item.content;
           try {
-            await evolutionRequest('POST', '/message/sendText/' + encodeURIComponent(item.instance_name),
-              { number: item.group_jid, text });
+            if (item.media_id) {
+              const mr = await query('SELECT kind, mime_type, status, data FROM ad_media WHERE id=$1 AND tenant_id=$2',
+                [item.media_id, item.tenant_id]);
+              const media = mr.rows[0];
+              if (!media || media.status !== 'ready' || !media.data) {
+                await query("UPDATE queue_items SET status='failed', last_error='Mídia do post não está pronta ou foi removida — gere o criativo/vídeo de novo' WHERE id=$1", [item.id]);
+                continue;
+              }
+              const isVideo = media.kind === 'video' || String(media.mime_type).startsWith('video/');
+              const captionFits = text.length <= 1024;
+              await evolutionRequest('POST', '/message/sendMedia/' + encodeURIComponent(item.instance_name), {
+                number: item.group_jid,
+                mediatype: isVideo ? 'video' : 'image',
+                mimetype: media.mime_type,
+                media: Buffer.from(media.data).toString('base64'),
+                caption: captionFits ? text : '',
+                fileName: 'anuncio-' + item.media_id + (isVideo ? '.mp4' : '.jpg'),
+              }, 120000);
+              if (!captionFits) {
+                await evolutionRequest('POST', '/message/sendText/' + encodeURIComponent(item.instance_name),
+                  { number: item.group_jid, text });
+              }
+            } else {
+              await evolutionRequest('POST', '/message/sendText/' + encodeURIComponent(item.instance_name),
+                { number: item.group_jid, text });
+            }
           } catch (e) {
             if (e.unreachable) return; // idem: não marca falha por queda do provedor
             await query('UPDATE queue_items SET status=$1, last_error=$2 WHERE id=$3',
@@ -2868,7 +4036,7 @@ async function runQueueWorker() {
           await query("UPDATE queue_items SET status='sent', sent_at=now(), last_error=NULL WHERE id=$1", [item.id]);
           if (item.post_id) await query("UPDATE posts SET status='sent' WHERE id=$1", [item.post_id]);
         } else {
-          const payload = JSON.stringify({ group_jid: item.group_jid || null, group_id: item.group_id, content: item.content, link_url: item.link_url });
+          const payload = JSON.stringify({ group_jid: item.group_jid || null, group_id: item.group_id, content: item.content, link_url: item.link_url, media_id: item.media_id || null });
           const ok = await new Promise((resolve) => {
             const u = new URL(WHATSAPP_PROVIDER_URL + '/send');
             const lib = u.protocol === 'http:' ? http : https;
@@ -2904,5 +4072,6 @@ server.timeout = 180000;
 server.headersTimeout = 10000;
 server.listen(PORT, HOST, () => {
   console.log(`Multi Divulgadora ouvindo em http://${HOST}:${PORT} (banco: ${pool ? 'configurado' : 'não configurado — /api/health e /api/plans funcionam sem ele'})`);
-  setInterval(runQueueWorker, 60 * 1000);
+  setInterval(runQueueWorker, Math.max(250, Number(process.env.QUEUE_WORKER_MS || 60000) || 60000));
+  resumeVideoJobs();
 });

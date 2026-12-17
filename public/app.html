@@ -195,6 +195,7 @@ td .mut{font-size:13px}
     <a class="nav-item" href="#ia" data-nav="ia"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 4.6L18 9l-4.2 1.4L12 15l-1.8-4.6L6 9l4.2-1.4z"/></svg>IA dos grupos</a>
     <a class="nav-item" href="#afiliados" data-nav="afiliados"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><path d="M16 5.2a3.5 3.5 0 0 1 0 6.1M18.5 14.9c1.7.8 2.5 2.4 2.5 5.1"/></svg>Afiliados</a>
     <a class="nav-item" href="#anuncios" data-nav="anuncios"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11v3l4 1 11 5V5L7 10l-4 1z"/><path d="M7 15v4a2 2 0 0 0 4 0v-3.2"/><path d="M18 9a4 4 0 0 1 0 7"/></svg>Banco de anúncios</a>
+    <a class="nav-item" href="#recebimentos" data-nav="recebimentos"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="3"/><path d="M3 10h18M7 15h4"/></svg><span data-p18n="navReceiving">Recebimentos</span></a>
     <a class="nav-item" href="#vendas" data-nav="vendas"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 6.5v11M15 8.6c-.6-1-1.7-1.5-3-1.5-1.8 0-3 .9-3 2.2 0 3 6.2 1.6 6.2 4.3 0 1.3-1.4 2.2-3.2 2.2-1.4 0-2.6-.6-3.2-1.7"/></svg>Registrar venda</a>
   </nav>
   <div class="side-foot">
@@ -325,6 +326,11 @@ td .mut{font-size:13px}
   <div><label for="ai-model">Modelo</label><input id="ai-model" value="gpt-4o-mini"></div>
   <div><label for="ai-base">Base URL</label><input id="ai-base" type="url" value="https://api.openai.com/v1"></div>
   <div><label for="ai-key">Chave de API (fica cifrada, nunca é mostrada)</label><input id="ai-key" type="password" autocomplete="off" placeholder="Cole a chave do seu provedor"></div>
+  <div><label for="ai-vision-model" data-p18n="aiVisionModel">Modelo de visão (foto → anúncio; vazio = modelo acima)</label><input id="ai-vision-model" placeholder="Ex.: gpt-4o-mini"></div>
+  <div><label for="ai-video-provider" data-p18n="aiVideoProvider">Provedor de vídeo (foto → vídeo)</label><select id="ai-video-provider"><option value="">Nenhum</option><option value="gemini-omni">Gemini Omni</option><option value="gemini-veo">Gemini Veo</option><option value="openai-compatible">Compatível (OpenAI)</option></select></div>
+  <div><label for="ai-video-model" data-p18n="aiVideoModel">Modelo de vídeo</label><input id="ai-video-model" placeholder="Ex.: veo-3.1-fast-generate-preview"></div>
+  <div><label for="ai-video-base" data-p18n="aiVideoBase">Base URL do vídeo (opcional)</label><input id="ai-video-base" type="url" placeholder="https://generativelanguage.googleapis.com/v1beta"></div>
+  <div><label for="ai-video-key" data-p18n="aiVideoKey">Chave de vídeo (cifrada; vazio = usa a chave de IA)</label><input id="ai-video-key" type="password" autocomplete="off" placeholder="Cole a chave do provedor de vídeo"></div>
   </div>
   <button class="btn" type="submit" data-ai-save-conn>Salvar conexão de IA</button>
   </form>
@@ -385,11 +391,72 @@ td .mut{font-size:13px}
 
 <section id="anuncios" hidden>
 <div class="card">
+  <div class="card-head"><span class="card-ico hot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></span>
+  <div><h2 data-p18n="photoTitle">Criar anúncio de foto</h2><p class="sub" data-p18n="photoSub">Envie a foto do produto: sua IA monta o anúncio, você revisa, escolhe imagem com máscara, vídeo ou os dois, e já gera o link de pagamento.</p></div></div>
+  <div class="alert alert-warn"><span data-p18n="photoCost">A análise da foto e o vídeo usam a sua IA (BYOK): o custo de cada geração cai na sua chave, no seu provedor. A imagem com máscara é gerada aqui, sem custo de IA.</span></div>
+  <div id="photo-msg"></div>
+  <div class="frow">
+    <div><label for="photo-file" data-p18n="photoFile">Foto do produto (JPEG, PNG ou WebP, até 8 MB)</label><input id="photo-file" type="file" accept="image/jpeg,image/png,image/webp"></div>
+    <div style="align-self:end"><button class="btn" type="button" id="photo-analyze" data-p18n="photoAnalyze">Analisar com minha IA</button></div>
+  </div>
+  <div id="photo-preview" style="margin:10px 0"></div>
+  <div class="frow">
+    <div><label for="photo-title" data-p18n="photoFieldTitle">Título</label><input id="photo-title"></div>
+    <div><label for="photo-price" data-p18n="photoPrice">Preço (R$)</label><input id="photo-price" type="number" min="0" step="0.01" placeholder="49,90"></div>
+    <div><label for="photo-category" data-p18n="photoCategory">Categoria / nicho</label><input id="photo-category"></div>
+    <div><label for="photo-market">Marketplace</label><select id="photo-market"><option value="outro">Outro / loja própria</option><option value="shopee">Shopee</option><option value="tiktok">TikTok Shop</option><option value="mercado_livre">Mercado Livre</option></select></div>
+  </div>
+  <label for="photo-desc" data-p18n="photoDesc">Descrição de venda</label>
+  <textarea id="photo-desc" maxlength="2000"></textarea>
+  <label for="photo-post" data-p18n="photoPostText">Texto do post para os grupos</label>
+  <textarea id="photo-post" maxlength="2000"></textarea>
+  <h3 data-p18n="photoCreativeTitle">Criativo</h3>
+  <div class="frow">
+    <label><input type="radio" name="photo-choice" value="image" checked> <span data-p18n="photoChoiceImage">Imagem com máscara</span></label>
+    <label><input type="radio" name="photo-choice" value="video"> <span data-p18n="photoChoiceVideo">Vídeo</span></label>
+    <label><input type="radio" name="photo-choice" value="both"> <span data-p18n="photoChoiceBoth">Os dois</span></label>
+  </div>
+  <div class="frow">
+    <div><label for="photo-style" data-p18n="photoStyle">Máscara</label><select id="photo-style"><option value="classic">Clássica (escura)</option><option value="promo">Promoção (laranja)</option><option value="minimal">Minimalista (clara)</option></select></div>
+    <div><label for="photo-cta" data-p18n="photoCta">Chamada na máscara</label><input id="photo-cta" value="Peça pelo link" maxlength="30"></div>
+    <div><label><input type="checkbox" id="photo-format-square" checked> <span data-p18n="photoSquare">Quadrado 1080×1080</span></label><br>
+    <label><input type="checkbox" id="photo-format-story" checked> <span data-p18n="photoStory">Story 1080×1920</span></label></div>
+  </div>
+  <div class="frow">
+    <div><label for="photo-motion" data-p18n="photoMotion">Prompt de movimento do vídeo (editável)</label><input id="photo-motion" maxlength="1000"></div>
+    <div><label for="photo-video-duration" data-p18n="photoDuration">Duração do vídeo</label><select id="photo-video-duration"><option value="4">4s</option><option value="6">6s</option><option value="8" selected>8s</option><option value="10">10s</option><option value="15">15s</option></select></div>
+    <div><label for="photo-video-aspect" data-p18n="photoAspect">Formato do vídeo</label><select id="photo-video-aspect"><option value="story">Story (9:16)</option><option value="square">Quadrado (1:1)</option></select></div>
+  </div>
+  <p class="sub" data-p18n="photoVideoNote">O vídeo é gerado pelo seu provedor de vídeo (BYOK) e pode levar minutos. Sem provedor de vídeo conectado, a imagem continua funcionando e o vídeo mostra o erro aqui.</p>
+  <div class="frow">
+    <label><input type="checkbox" id="photo-create-product"> <span data-p18n="photoCreateProduct">Também cadastrar como produto da loja</span></label>
+    <label><input type="checkbox" id="photo-paylink" checked> <span data-p18n="photoPayLink">Gerar link de pagamento Pix (split para minha subconta)</span></label>
+    <div><label for="photo-group-number" data-p18n="photoGroupNumber">Nº do grupo do afiliado (opcional)</label><input id="photo-group-number" type="number" min="1" step="1"></div>
+  </div>
+  <p class="sub" data-p18n="photoSplitNote">O recebimento é processado pela Multi (conta Woovi da plataforma) com split: a sua parte cai na sua subconta, descontada a taxa da plataforma do seu plano. Você não precisa de conta Woovi própria. Cadastre sua chave Pix em Recebimentos.</p>
+  <button class="btn" type="button" id="photo-save" data-p18n="photoSave">Salvar anúncio</button>
+  <div id="photo-result" style="margin-top:14px"></div>
+  <div id="photo-share" hidden>
+    <div class="divider"></div>
+    <h3 data-p18n="photoShareTitle">Divulgar nos grupos</h3>
+    <label data-p18n="photoShareGroups">Grupos</label>
+    <div id="photo-share-groups" style="margin:8px 0 12px"></div>
+    <div class="frow">
+      <div><label for="photo-share-media" data-p18n="photoShareMedia">Mídia do post</label><select id="photo-share-media"></select></div>
+      <div><label for="photo-share-when" data-p18n="photoShareWhen">Data e hora</label><input id="photo-share-when" type="datetime-local"></div>
+    </div>
+    <label for="photo-share-text" data-p18n="photoShareText">Texto (o link de pagamento entra no fim)</label>
+    <textarea id="photo-share-text" maxlength="4000"></textarea>
+    <button class="btn" type="button" id="photo-share-go" data-p18n="photoShareGo">Agendar nos grupos</button>
+    <div id="photo-share-msg" style="margin-top:10px"></div>
+  </div>
+</div>
+<div class="card">
   <div class="card-head"><span class="card-ico hot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11v3l4 1 11 5V5L7 10l-4 1z"/><path d="M7 15v4a2 2 0 0 0 4 0v-3.2"/><path d="M18 9a4 4 0 0 1 0 7"/></svg></span>
   <div><h2>Banco de anúncios</h2><p class="sub">Ofertas que os afiliados divulgam. Cole o link do marketplace.</p></div></div>
   <div id="ad-msg"></div>
-  <div class="table-wrap"><table><thead><tr><th>Anúncio</th><th>Marketplace</th><th>Preço</th></tr></thead>
-  <tbody id="ad-rows"><tr><td colspan="3" class="mut">Carregando...</td></tr></tbody></table></div>
+  <div class="table-wrap"><table><thead><tr><th>Anúncio</th><th>Marketplace</th><th>Preço</th><th><span class="sr-only">Ações</span></th></tr></thead>
+  <tbody id="ad-rows"><tr><td colspan="4" class="mut">Carregando...</td></tr></tbody></table></div>
   <div class="divider"></div>
   <h3>Novo anúncio</h3>
   <form id="ad-form">
@@ -401,6 +468,45 @@ td .mut{font-size:13px}
   </div>
   <button class="btn" type="submit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Adicionar anúncio</button>
   </form>
+</div>
+</section>
+
+<section id="recebimentos" hidden>
+<div class="card">
+  <div class="card-head"><span class="card-ico hot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="3"/><path d="M3 10h18M7 15h4"/></svg></span>
+  <div><h2 data-p18n="recvTitle">Recebimentos</h2><p class="sub" data-p18n="recvSub">Vendas dos seus produtos com link de pagamento Pix.</p></div></div>
+  <div class="alert alert-warn"><span data-p18n="recvTerms">O recebimento é processado pela Multi (conta Woovi da plataforma) com split para a sua subconta: de cada venda, a taxa da plataforma do seu plano fica com a Multi e o restante fica reservado na sua subconta até você sacar para a sua chave Pix, com a taxa de saque mostrada antes de confirmar. Você não precisa de conta Woovi própria.</span></div>
+  <div id="recv-msg"></div>
+  <div class="kpis" style="margin:14px 0">
+    <div class="kpi hot"><div class="k-label" data-p18n="recvBalance">Saldo na subconta</div><div class="k-value" id="recv-balance">—</div><div class="k-sub" id="recv-balance-note"></div></div>
+    <div class="kpi"><div class="k-label" data-p18n="recvFee">Taxa da plataforma</div><div class="k-value" id="recv-fee">—</div><div class="k-sub" data-p18n="recvFeeSub">sobre cada venda</div></div>
+    <div class="kpi"><div class="k-label" data-p18n="recvWithdrawFee">Taxa de saque</div><div class="k-value" id="recv-withdraw-fee">—</div><div class="k-sub" data-p18n="recvWithdrawFeeSub">por saque</div></div>
+    <div class="kpi"><div class="k-label" data-p18n="recvSold">Total vendido</div><div class="k-value" id="recv-sold">—</div><div class="k-sub" id="recv-sold-sub"></div></div>
+  </div>
+  <h3 data-p18n="recvPixTitle">Sua chave Pix (subconta e saque)</h3>
+  <p class="sub" id="recv-account-status"></p>
+  <form id="recv-form">
+  <div class="frow">
+    <div><label for="recv-pix-key" data-p18n="recvPixKey">Chave Pix</label><input id="recv-pix-key" autocomplete="off" placeholder="CPF, CNPJ, e-mail, telefone ou chave aleatória"></div>
+    <div><label for="recv-pix-type" data-p18n="recvPixType">Tipo</label><select id="recv-pix-type"><option value="">Detectar</option><option value="cpf">CPF</option><option value="cnpj">CNPJ</option><option value="email">E-mail</option><option value="phone">Telefone</option><option value="random">Aleatória</option></select></div>
+  </div>
+  <button class="btn" type="submit" data-p18n="recvSavePix">Salvar chave e criar subconta</button>
+  </form>
+  <div class="divider"></div>
+  <h3 data-p18n="recvWithdrawTitle">Sacar para minha chave Pix</h3>
+  <div class="frow">
+    <div><label for="recv-amount" data-p18n="recvAmount">Valor (R$, vazio = saldo todo)</label><input id="recv-amount" type="number" min="0" step="0.01"></div>
+    <div style="align-self:end"><button class="btn" type="button" id="recv-withdraw" data-p18n="recvWithdraw">Sacar</button></div>
+  </div>
+  <p class="sub" id="recv-withdraw-preview"></p>
+  <div class="divider"></div>
+  <h3 data-p18n="recvSalesTitle">Vendas recebidas</h3>
+  <div class="table-wrap"><table><thead><tr><th data-p18n="recvColProduct">Produto</th><th data-p18n="recvColGross">Valor</th><th data-p18n="recvColFee">Taxa Multi</th><th data-p18n="recvColSeller">Sua parte</th><th data-p18n="recvColWhen">Quando</th></tr></thead>
+  <tbody id="recv-sales-rows"><tr><td colspan="5" class="mut">Carregando...</td></tr></tbody></table></div>
+  <div class="divider"></div>
+  <h3 data-p18n="recvWithdrawalsTitle">Saques</h3>
+  <div class="table-wrap"><table><thead><tr><th data-p18n="recvColAmount">Valor</th><th data-p18n="recvColWithdrawFee">Taxa</th><th data-p18n="recvColNet">Recebido</th><th>Status</th><th data-p18n="recvColWhen">Quando</th><th></th></tr></thead>
+  <tbody id="recv-withdraw-rows"><tr><td colspan="6" class="mut">Carregando...</td></tr></tbody></table></div>
 </div>
 </section>
 
@@ -453,7 +559,7 @@ const PLAN_NAMES={free:'Free',ini:'Iniciante',pro:'Pro',cre:'Creators',emp:'Empr
     $('side-email').textContent=(d.user&&d.user.email)||'';
     $('side-avatar').textContent=(((d.tenant&&d.tenant.name)||'M').trim()[0]||'M').toUpperCase();
     $('top-plan-badge').textContent='Plano '+planName;
-    loadWhatsApp();loadAffiliates();loadAds();loadAi();
+    loadWhatsApp();loadAffiliates();loadAds();loadAi();loadReceiving();applyPhotoI18n();
   }catch(e){location.href='/login.html';}
 })();
 
@@ -620,8 +726,14 @@ async function loadAffiliates(){
 async function loadAds(){
   try{
     const rows=await api('/api/ads');adRows=rows;renderOverview();
-    $('ad-rows').innerHTML=rows.length?rows.map(a=>'<tr><td><b>'+esc(a.title)+'</b>'+(a.product_url?'<br><a href="'+esc(a.product_url)+'" target="_blank" rel="noopener">abrir link</a>':'')+'</td><td>'+esc(a.marketplace)+'</td><td>'+brl(a.price_cents)+'</td></tr>').join(''):emptyRow(3,'Nenhum anúncio ainda','Adicione a primeira oferta abaixo para os afiliados divulgarem.');
-  }catch(e){$('ad-rows').innerHTML='<tr><td colspan="3" class="err">'+esc(e.message)+'</td></tr>';}
+    $('ad-rows').innerHTML=rows.length?rows.map(a=>'<tr><td><b>'+esc(a.title)+'</b>'
+      +(a.payment_link_url?'<br><a href="'+esc(a.payment_link_url)+'" target="_blank" rel="noopener">'+esc(tt('photoPayLinkReady','Link de pagamento:'))+'</a>':'')
+      +(a.product_url?'<br><a href="'+esc(a.product_url)+'" target="_blank" rel="noopener">abrir link</a>':'')
+      +'</td><td>'+esc(a.marketplace)+(a.category?'<br><span class="mut">'+esc(a.category)+'</span>':'')+'</td><td>'+brl(a.price_cents)+'</td>'
+      +'<td><span class="row-actions"><button class="act" type="button" data-ad-media="'+a.id+'">'+esc(tt('photoMediaBtn','Mídia / divulgar'))+'</button>'
+      +'<button class="act" type="button" data-ad-pay="'+a.id+'">'+esc(tt('photoPayBtn','Link Pix'))+'</button></span></td></tr>').join('')
+      :emptyRow(4,'Nenhum anúncio ainda','Crie o primeiro anúncio a partir de uma foto, acima, ou adicione a oferta abaixo.');
+  }catch(e){$('ad-rows').innerHTML='<tr><td colspan="4" class="err">'+esc(e.message)+'</td></tr>';}
 }
 $('aff-form').addEventListener('submit',async(ev)=>{
   ev.preventDefault();
@@ -668,6 +780,10 @@ async function loadAi(){
       if(c.provider)$('ai-provider').value=c.provider;
       if(c.model)$('ai-model').value=c.model;
       if(c.base_url)$('ai-base').value=c.base_url;
+      $('ai-vision-model').value=c.vision_model||'';
+      $('ai-video-provider').value=c.video_provider||'';
+      $('ai-video-model').value=c.video_model||'';
+      $('ai-video-base').value=c.video_base_url||'';
     }catch(e){}
     renderAiGroups(d.connections||[]);
     renderAiPostOptions();
@@ -722,10 +838,15 @@ async function loadAiActivity(){
 $('ai-conn-form').addEventListener('submit',async(ev)=>{
   ev.preventDefault();
   try{
-    const body={provider:$('ai-provider').value.trim(),model:$('ai-model').value.trim(),base_url:$('ai-base').value.trim()};
+    const body={provider:$('ai-provider').value.trim(),model:$('ai-model').value.trim(),base_url:$('ai-base').value.trim(),
+      vision_model:$('ai-vision-model').value.trim()||null,
+      video_provider:$('ai-video-provider').value||null,
+      video_model:$('ai-video-model').value.trim()||null,
+      video_base_url:$('ai-video-base').value.trim()||null};
     if($('ai-key').value.trim())body.api_key=$('ai-key').value.trim();
+    if($('ai-video-key').value.trim())body.video_api_key=$('ai-video-key').value.trim();
     await api('/api/ai/connection',{method:'PUT',body:JSON.stringify(body)});
-    $('ai-key').value='';
+    $('ai-key').value='';$('ai-video-key').value='';
     msg('ai-msg',tt('aiConnSaved','Conexão de IA salva. A chave fica cifrada e nunca é mostrada.'),true);
     loadAi();
   }catch(e){msg('ai-msg',e.message,false);}
@@ -780,9 +901,243 @@ document.addEventListener('click',async(ev)=>{
   }catch(e){msg('ai-msg',e.message,false);}
 });
 
+// ---------- Anúncio a partir de foto + recebimentos ----------
+function applyPhotoI18n(){
+  document.querySelectorAll('[data-p18n]').forEach(el=>{
+    const v=tt(el.dataset.p18n,'');
+    if(v)el.textContent=v;
+  });
+}
+let photoDataUri=null,photoSaved=null,photoMedia=[],photoPollTimer=null,recvData=null;
+$('photo-file').addEventListener('change',()=>{
+  const f=$('photo-file').files[0];
+  photoDataUri=null;$('photo-preview').innerHTML='';
+  if(!f)return;
+  if(f.size>8*1024*1024){msg('photo-msg',tt('photoTooBig','Foto muito grande: o limite é 8 MB.'),false);return;}
+  const reader=new FileReader();
+  reader.onload=()=>{
+    photoDataUri=String(reader.result);
+    $('photo-preview').innerHTML='<img alt="" src="'+esc(photoDataUri)+'" style="max-width:260px;max-height:260px;border-radius:14px">';
+  };
+  reader.readAsDataURL(f);
+});
+$('photo-analyze').addEventListener('click',async(ev)=>{
+  if(!photoDataUri){msg('photo-msg',tt('photoPickFirst','Escolha a foto do produto primeiro.'),false);return;}
+  ev.target.disabled=true;
+  try{
+    const d=await api('/api/ads/from-photo/analyze',{method:'POST',body:JSON.stringify({photo_base64:photoDataUri})});
+    const dr=d.draft||{};
+    $('photo-title').value=dr.title||'';
+    $('photo-desc').value=dr.description||'';
+    $('photo-price').value=dr.price_cents?String(dr.price_cents/100):'';
+    $('photo-category').value=dr.category||'';
+    $('photo-post').value=dr.post_text||'';
+    $('photo-motion').value=dr.motion_prompt||'';
+    msg('photo-msg',d.note||tt('photoAnalyzed','Anúncio gerado pela sua IA. Revise os campos antes de salvar.'),true);
+  }catch(e){msg('photo-msg',e.message,false);}
+  ev.target.disabled=false;
+});
+function mediaCard(m){
+  const label={photo:tt('photoMediaPhoto','Foto'),creative_square:tt('photoMediaSquare','Criativo quadrado'),creative_story:tt('photoMediaStory','Criativo story'),video:tt('photoMediaVideo','Vídeo')}[m.kind]||m.kind;
+  let preview='';
+  if(m.status==='ready'&&m.kind==='video')preview='<video controls preload="metadata" src="'+esc(m.url)+'" style="width:100%;max-height:340px;border-radius:12px;background:#000"></video>';
+  else if(m.status==='ready')preview='<img alt="" src="'+esc(m.url)+'" style="width:100%;border-radius:12px">';
+  else if(m.status==='generating')preview='<p class="mut">'+esc(tt('photoVideoGenerating','Gerando vídeo no seu provedor... pode levar minutos.'))+'</p>';
+  else preview='<p class="err">'+esc(m.error||tt('photoMediaError','Falhou ao gerar.'))+'</p>';
+  const dl=m.status==='ready'?'<a class="act" href="'+esc(m.download_url)+'">'+esc(tt('photoDownload','Baixar'))+'</a>':'';
+  return '<div class="card" style="margin:0;padding:14px"><b>'+esc(label)+'</b> <span class="mut">'+esc(m.status)+'</span><div style="margin:10px 0">'+preview+'</div>'+dl+'</div>';
+}
+function renderPhotoResult(){
+  if(!photoSaved)return;
+  const ad=photoSaved.ad||{};
+  let head='<p><b>'+esc(tt('photoSaved','Anúncio salvo:'))+' '+esc(ad.title||'')+'</b>';
+  if(photoSaved.payment&&photoSaved.payment.payment_link_url){
+    head+='<br>'+esc(tt('photoPayLinkReady','Link de pagamento:'))+' <a href="'+esc(photoSaved.payment.payment_link_url)+'" target="_blank" rel="noopener">'+esc(photoSaved.payment.payment_link_url)+'</a>'
+      +'<br><span class="mut">'+esc(photoSaved.payment.note||'')+'</span>';
+  }
+  head+='</p>';
+  const errs=photoSaved.errors||{};
+  const errHtml=Object.keys(errs).map(k=>'<div class="alert alert-err"><span>'+esc(errs[k])+'</span></div>').join('');
+  $('photo-result').innerHTML=head+errHtml
+    +'<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px">'
+    +photoMedia.map(mediaCard).join('')+'</div>';
+  const ready=photoMedia.filter(m=>m.status==='ready'&&m.kind!=='photo');
+  $('photo-share-media').innerHTML='<option value="">'+esc(tt('photoShareNoMedia','Sem mídia (só texto)'))+'</option>'
+    +ready.map(m=>'<option value="'+m.id+'">'+esc(({creative_square:tt('photoMediaSquare','Criativo quadrado'),creative_story:tt('photoMediaStory','Criativo story'),video:tt('photoMediaVideo','Vídeo')})[m.kind]||m.kind)+'</option>').join('');
+  if(ready.length)$('photo-share-media').value=String(ready[0].id);
+  $('photo-share-groups').innerHTML=(waGroups&&waGroups.length)
+    ?waGroups.map(g=>'<label style="display:block;margin:6px 0"><input type="checkbox" data-photo-group="'+g.id+'"> '+esc(g.name)+'</label>').join('')
+    :'<p class="mut">'+esc(tt('photoNoGroups','Nenhum grupo ainda. Sincronize os grupos na seção WhatsApp.'))+'</p>';
+  $('photo-share').hidden=false;
+}
+async function pollPhotoMedia(){
+  if(!photoSaved||!photoSaved.ad)return;
+  try{
+    const d=await api('/api/ads/'+photoSaved.ad.id+'/media');
+    photoMedia=d.media||[];
+    renderPhotoResult();
+    if(photoMedia.some(m=>m.status==='generating')){
+      photoPollTimer=setTimeout(pollPhotoMedia,10000);
+    }
+  }catch(e){/* tenta de novo ao salvar */}
+}
+$('photo-save').addEventListener('click',async(ev)=>{
+  if(!photoDataUri){msg('photo-msg',tt('photoPickFirst','Escolha a foto do produto primeiro.'),false);return;}
+  if(!$('photo-title').value.trim()){msg('photo-msg',tt('photoTitleRequired','Informe o título do anúncio (ou analise a foto com a IA).'),false);return;}
+  const choice=document.querySelector('input[name="photo-choice"]:checked').value;
+  const formats=[];
+  if($('photo-format-square').checked)formats.push('square');
+  if($('photo-format-story').checked)formats.push('story');
+  ev.target.disabled=true;
+  try{
+    const body={
+      photo_base64:photoDataUri,
+      title:$('photo-title').value.trim(),
+      description:$('photo-desc').value.trim()||null,
+      price_cents:$('photo-price').value?Math.round(Number($('photo-price').value)*100):0,
+      category:$('photo-category').value.trim()||null,
+      marketplace:$('photo-market').value,
+      post_text:$('photo-post').value.trim()||null,
+      creative_choice:choice,
+      creative:{image:choice!=='video',formats,style:$('photo-style').value,cta:$('photo-cta').value.trim()},
+      video:{enabled:choice!=='image',prompt:$('photo-motion').value.trim(),duration_seconds:Number($('photo-video-duration').value),aspect:$('photo-video-aspect').value},
+      create_product:$('photo-create-product').checked,
+      generate_payment_link:$('photo-paylink').checked,
+    };
+    if($('photo-group-number').value)body.group_number=Number($('photo-group-number').value);
+    photoSaved=await api('/api/ads/from-photo',{method:'POST',body:JSON.stringify(body)});
+    photoMedia=photoSaved.media||[];
+    const errs=photoSaved.errors||{};
+    msg('photo-msg',Object.keys(errs).length
+      ?tt('photoSavedWithErrors','Anúncio salvo, com avisos abaixo (imagem/vídeo/pagamento).')
+      :tt('photoSavedOk','Anúncio salvo com criativo pronto para divulgar.'),!Object.keys(errs).length);
+    $('photo-share-text').value=$('photo-post').value.trim()
+      ||(($('photo-title').value.trim())+($('photo-price').value?' por '+brl(Math.round(Number($('photo-price').value)*100)):''));
+    const when=new Date(Date.now()+5*60000);
+    $('photo-share-when').value=new Date(when.getTime()-when.getTimezoneOffset()*60000).toISOString().slice(0,16);
+    renderPhotoResult();
+    if(photoPollTimer)clearTimeout(photoPollTimer);
+    if(photoMedia.some(m=>m.status==='generating'))photoPollTimer=setTimeout(pollPhotoMedia,10000);
+    loadAds();loadReceiving();
+  }catch(e){msg('photo-msg',e.message,false);}
+  ev.target.disabled=false;
+});
+$('photo-share-go').addEventListener('click',async(ev)=>{
+  const groupIds=[...document.querySelectorAll('[data-photo-group]:checked')].map(el=>Number(el.dataset.photoGroup));
+  if(!groupIds.length){msg('photo-share-msg',tt('aiPickGroup','Escolha ao menos um grupo.'),false);return;}
+  const link=photoSaved&&photoSaved.payment?photoSaved.payment.payment_link_url
+    :(photoSaved&&photoSaved.ad?photoSaved.ad.payment_link_url:null);
+  const mediaId=$('photo-share-media').value?Number($('photo-share-media').value):null;
+  const when=$('photo-share-when').value?new Date($('photo-share-when').value).toISOString():new Date().toISOString();
+  ev.target.disabled=true;
+  try{
+    for(const gid of groupIds){
+      await api('/api/queue',{method:'POST',body:JSON.stringify({
+        group_id:gid,content:$('photo-share-text').value.trim(),link_url:link||null,
+        media_id:mediaId,scheduled_at:when})});
+    }
+    msg('photo-share-msg',tt('photoShared','Post agendado em {n} grupo(s), com a mídia e o link de pagamento.',{n:groupIds.length}),true);
+    loadWaQueue();
+  }catch(e){msg('photo-share-msg',e.message,false);}
+  ev.target.disabled=false;
+});
+async function loadReceiving(){
+  try{
+    const d=await api('/api/receiving');recvData=d;
+    const balance=d.balance_cents!==null&&d.balance_cents!==undefined?d.balance_cents:(d.ledger?d.ledger.estimated_balance_cents:null);
+    $('recv-balance').textContent=balance===null?'—':brl(balance);
+    $('recv-balance-note').textContent=d.balance_cents!==null&&d.balance_cents!==undefined
+      ?tt('recvBalanceWoovi','saldo confirmado na Woovi')
+      :tt('recvBalanceLocal','estimativa local (vendas menos saques)');
+    $('recv-fee').textContent=Number(d.platform_fee_pct).toLocaleString('pt-BR')+'%';
+    $('recv-withdraw-fee').textContent=brl(d.withdrawal_fee_cents);
+    $('recv-sold').textContent=d.ledger?brl(d.ledger.gross_cents):'—';
+    $('recv-sold-sub').textContent=d.ledger?tt('recvSoldSub','{n} venda(s) · sua parte {v}',{n:d.ledger.sales_count,v:brl(d.ledger.seller_cents)}):'';
+    const acc=d.account;
+    if(acc&&acc.pix_key)$('recv-pix-key').value=acc.pix_key;
+    $('recv-account-status').textContent=!d.configured
+      ?tt('recvNotConfigured','A OpenPix/Woovi da plataforma ainda não está configurada: cadastre sua chave Pix e a subconta é criada quando ela for ligada.')
+      :acc&&acc.status==='active'
+        ?tt('recvActive','Subconta ativa na conta Woovi da Multi, na chave Pix {k}.',{k:acc.pix_key})
+        :acc&&acc.status==='error'
+          ?(acc.status_detail||tt('recvError','A subconta não foi criada ainda — salve a chave de novo para tentar.'))
+          :tt('recvPending','Cadastre sua chave Pix para criar sua subconta e gerar links de pagamento.');
+    $('recv-sales-rows').innerHTML=(d.sales&&d.sales.length)?d.sales.map(s=>
+      '<tr><td><b>'+esc(s.product_title)+'</b>'+(s.group_number?'<br><span class="mut">'+esc(tt('recvGroup','grupo {n}',{n:s.group_number}))+'</span>':'')+'</td><td>'+brl(s.amount_cents)+'</td><td>'+brl(s.platform_fee_cents)+'</td><td><b>'+brl(s.seller_amount_cents)+'</b></td><td>'+fmtDate(s.sold_at)+'</td></tr>').join('')
+      :emptyRow(5,tt('recvNoSales','Nenhuma venda ainda'),tt('recvNoSalesText','Quando um cliente pagar um link de produto, a venda aparece aqui e o saldo entra na subconta.'));
+    const WSTATUS={requested:['b-blue',tt('recvWRequested','Solicitado')],fee_debited:['b-warn',tt('recvWFeeDebited','Taxa debitada, saque pendente')],sent:['b-ok',tt('recvWSent','Enviado')],failed:['b-err',tt('recvWFailed','Falhou')]};
+    $('recv-withdraw-rows').innerHTML=(d.withdrawals&&d.withdrawals.length)?d.withdrawals.map(w=>
+      '<tr><td>'+brl(w.amount_cents)+'</td><td>'+brl(w.fee_cents)+'</td><td><b>'+brl(w.net_cents)+'</b></td><td>'+badge(w.status,WSTATUS)+(w.detail?'<br><span class="err">'+esc(w.detail)+'</span>':'')+'</td><td>'+fmtDate(w.created_at)+'</td><td>'+(w.status==='fee_debited'?'<button class="act" type="button" data-recv-retry="'+w.id+'">'+esc(tt('recvRetry','Tentar de novo'))+'</button>':'')+'</td></tr>').join('')
+      :emptyRow(6,tt('recvNoWithdrawals','Nenhum saque ainda'),tt('recvNoWithdrawalsText','O saldo da subconta fica reservado até você sacar.'));
+    updateWithdrawPreview();
+  }catch(e){msg('recv-msg',e.message,false);}
+}
+function updateWithdrawPreview(){
+  const el=$('recv-withdraw-preview');if(!el||!recvData)return;
+  const fee=Number(recvData.withdrawal_fee_cents||0);
+  const balance=recvData.balance_cents!==null&&recvData.balance_cents!==undefined
+    ?recvData.balance_cents:(recvData.ledger?recvData.ledger.estimated_balance_cents:0);
+  const amount=$('recv-amount').value?Math.round(Number($('recv-amount').value)*100):balance;
+  el.textContent=amount>0
+    ?tt('recvPreview','Saque de {a}: taxa de {f}, você recebe {n} na sua chave Pix.',{a:brl(amount),f:brl(fee),n:brl(Math.max(0,amount-fee))})
+    :tt('recvPreviewEmpty','Taxa de saque de {f} por saque, mostrada antes de confirmar.',{f:brl(fee)});
+}
+$('recv-amount').addEventListener('input',updateWithdrawPreview);
+$('recv-form').addEventListener('submit',async(ev)=>{
+  ev.preventDefault();
+  try{
+    const body={pix_key:$('recv-pix-key').value.trim()};
+    if($('recv-pix-type').value)body.pix_key_type=$('recv-pix-type').value;
+    const d=await api('/api/receiving',{method:'PUT',body:JSON.stringify(body)});
+    msg('recv-msg',d.note||tt('recvSaved','Chave Pix salva.'),true);
+    loadReceiving();
+  }catch(e){msg('recv-msg',e.message,false);}
+});
+$('recv-withdraw').addEventListener('click',async(ev)=>{
+  const body={};
+  if($('recv-amount').value)body.amount_cents=Math.round(Number($('recv-amount').value)*100);
+  ev.target.disabled=true;
+  try{
+    const preview=await api('/api/receiving/withdraw',{method:'POST',body:JSON.stringify(body)});
+    if(preview.confirm_required){
+      if(!confirm(preview.note)){ev.target.disabled=false;return;}
+      const d=await api('/api/receiving/withdraw',{method:'POST',body:JSON.stringify(Object.assign({},body,{confirm:true,amount_cents:preview.amount_cents}))});
+      msg('recv-msg',d.note||tt('recvWithdrawSent','Saque enviado.'),true);
+    }
+    loadReceiving();
+  }catch(e){msg('recv-msg',e.message,false);loadReceiving();}
+  ev.target.disabled=false;
+});
+document.addEventListener('click',async(ev)=>{
+  const retry=ev.target.closest('[data-recv-retry]');
+  const pay=ev.target.closest('[data-ad-pay]');
+  const mediaBtn=ev.target.closest('[data-ad-media]');
+  try{
+    if(retry){
+      retry.disabled=true;
+      const d=await api('/api/receiving/withdrawals/'+retry.dataset.recvRetry+'/retry',{method:'POST',body:'{}'});
+      msg('recv-msg',d.note||tt('recvWithdrawSent','Saque enviado.'),true);
+      loadReceiving();
+    }else if(pay){
+      pay.disabled=true;
+      const d=await api('/api/ads/'+pay.dataset.adPay+'/payment-link',{method:'POST',body:'{}'});
+      msg('ad-msg',tt('photoPayLinkReady','Link de pagamento:')+' '+d.payment.payment_link_url+' — '+(d.payment.note||''),true);
+      loadAds();loadReceiving();
+    }else if(mediaBtn){
+      const ad=(adRows||[]).find(a=>String(a.id)===mediaBtn.dataset.adMedia);
+      const d=await api('/api/ads/'+mediaBtn.dataset.adMedia+'/media');
+      photoSaved={ad:ad||{id:Number(mediaBtn.dataset.adMedia),title:''},payment:ad&&ad.payment_link_url?{payment_link_url:ad.payment_link_url}:null,errors:{}};
+      photoMedia=d.media||[];
+      $('photo-share-text').value=(ad&&ad.post_text)||(ad?ad.title:'');
+      renderPhotoResult();
+      document.getElementById('photo-result').scrollIntoView({behavior:'smooth'});
+    }
+  }catch(e){msg(retry?'recv-msg':'ad-msg',e.message,false);if(pay)pay.disabled=false;if(retry)retry.disabled=false;}
+});
+
 // ---------- Dashboard: navegação por seções + visão geral ----------
-const SECTIONS=['visao-geral','whatsapp','ia','afiliados','anuncios','vendas'];
-const PAGE_HEAD={'visao-geral':['Visão geral','O resumo da sua operação de divulgação.'],'whatsapp':['WhatsApp','Conexões, grupos e a fila de postagens.'],'ia':['IA dos grupos','Posts, respostas e moderação com a sua IA.'],'afiliados':['Afiliados','Quem divulga por você, com grupo e comissão próprios.'],'anuncios':['Banco de anúncios','As ofertas prontas para os afiliados divulgarem.'],'vendas':['Registrar venda','Lance a venda pelo número do grupo e a comissão entra no acumulado.']};
+const SECTIONS=['visao-geral','whatsapp','ia','afiliados','anuncios','recebimentos','vendas'];
+const PAGE_HEAD={'visao-geral':['Visão geral','O resumo da sua operação de divulgação.'],'whatsapp':['WhatsApp','Conexões, grupos e a fila de postagens.'],'ia':['IA dos grupos','Posts, respostas e moderação com a sua IA.'],'afiliados':['Afiliados','Quem divulga por você, com grupo e comissão próprios.'],'anuncios':['Banco de anúncios','As ofertas prontas para os afiliados divulgarem.'],'recebimentos':['Recebimentos','Saldo da subconta, taxas e saque para sua chave Pix.'],'vendas':['Registrar venda','Lance a venda pelo número do grupo e a comissão entra no acumulado.']};
 function showSection(id){
   if(!SECTIONS.includes(id)) id='visao-geral';
   SECTIONS.forEach(s=>{const el=$(s);if(el)el.hidden=s!==id;});

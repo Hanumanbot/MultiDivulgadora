@@ -341,3 +341,102 @@ grupo a grupo pelo lojista (`ai_posts_enabled`, `ai_replies_enabled`,
   (`DELETE /chat/deleteMessageForEveryone/{instance}`) e de remover
   participante (`POST /group/updateParticipant/{instance}`, com fallback
   `PUT`) podem variar entre builds — confirmar no primeiro uso real.
+
+## Anúncio a partir de foto + recebimentos com split (17/12/2026)
+
+Na seção **Banco de anúncios → Criar anúncio de foto** o lojista envia a foto
+do produto (JPEG/PNG/WebP, até 8 MB, tipo validado pelos magic bytes) e a IA
+de visão **do cliente** (BYOK, `vision_model` na conexão de IA; vazio usa o
+modelo principal) devolve título, descrição, categoria, texto de post, prompt
+de movimento e preço **somente se visível na foto** (senão `null`, nunca
+inventado). Tudo é editável antes de salvar em `ad_catalog` (e, se marcado,
+também em `products`). Sem IA conectada: erro honesto, nenhum anúncio falso.
+O custo de cada análise/vídeo cai na chave do cliente, e a tela avisa isso.
+
+- **Criativo com máscara**: imagem raster 1080×1080 e/ou 1080×1920 com foto,
+  título, preço (se houver), marca da loja e chamada; três máscaras
+  (clássica/promoção/minimalista), prévia e download. Rasterização com
+  `sharp` (nova dependência em `package.json`; o `Dockerfile` já roda
+  `npm install`, sem passo novo — confirmar o build Alpine/musl no primeiro
+  deploy, pois é binário nativo com prebuild).
+- **Vídeo**: o cliente escolhe imagem, vídeo ou os dois. Vídeo é BYOK
+  assíncrono (status gerando/pronto/erro, player, download): provedor
+  configurável na conexão de IA — `gemini-omni`, `gemini-veo` (API Gemini,
+  `predictLongRunning`) ou `openai-compatible` (`POST {base}/videos` +
+  polling + `/content`); modelo/base/chave próprios (chave de vídeo cifrada;
+  vazia, usa a chave de IA principal). Prompt de movimento editável, duração
+  4–15s, story 9:16 ou quadrado 1:1 (se o provedor não aceitar 1:1, o erro
+  dele aparece na tela — não fingimos quadrado). Sem provedor conectado, a
+  opção continua visível, o erro é honesto e a imagem não trava. Gerações
+  `generating` retomam após restart do app. **Incerteza**: nomes de modelo e
+  formato exato da API Gemini Omni/Veo mudam (modelos preview já foram
+  retirados); o primeiro teste real precisa confirmar modelo disponível na
+  conta paga do cliente, endpoint e formato de entrada/download. No desenho
+  de créditos futuro já aprovado, Video Lite 8s = 50 créditos e Video
+  Fast = 100; aqui é BYOK puro, sem crédito da plataforma.
+- **Armazenamento de mídia**: foto, criativos e vídeo ficam em `BYTEA` no
+  Postgres (`ad_media`), porque o deploy atual não tem volume para o app:
+  entra no backup do banco, sobrevive a redeploy e o envio ao WhatsApp usa
+  base64 direto, sem URL pública. Servida só por rota autenticada e isolada
+  por tenant (`GET /api/ad-media/:publicId`, UUID não enumerável, com Range
+  para o player). Vídeo guardado até 32 MB.
+- **Envio nos grupos**: a fila aceita `media_id` (validado por tenant e
+  status `ready`); o worker envia imagem/vídeo via Evolution `sendMedia`
+  (base64, legenda = texto + link; texto acima de 1024 caracteres vai em
+  mensagem separada logo depois). Post sem mídia continua `sendText`. O
+  preview de post com IA a partir de anúncio usa o criativo/vídeo pronto e
+  prioriza o link de pagamento sobre o link do produto.
+
+### Link de pagamento do produto: split Woovi (conta da Multi)
+
+Decisão do Rodrigo (17/12/2026): **o cliente não usa conta Woovi própria e
+não há campo de AppID do lojista.** Toda cobrança de produto sai pela conta
+Woovi da Multi (`OPENPIX_APP_ID` do `.env`) com **split** para a subconta do
+lojista:
+
+1. Em **Recebimentos**, o lojista cadastra a chave Pix dele; o backend cria/
+   vincula a subconta (`POST /api/v1/subaccount {name, pixKey}` — na Woovi a
+   subconta é identificada pela chave Pix, que é também o destino do saque).
+2. Ao salvar o anúncio da foto (ou pelo botão **Link Pix**), com preço > 0, o
+   backend cria a cobrança (`POST /api/v1/charge`) com
+   `splits: [{pixKey, value: parte do lojista, splitType: SPLIT_SUB_ACCOUNT}]`;
+   o restante fica na conta principal como **taxa da plataforma**:
+   Free 10%, Iniciante 7%, Pro 5%, Creators 3%, Empresarial 2%
+   (sobrescrevível por tenant pelo admin em
+   `PUT /api/admin/tenants/:id/fees`). Grava `payment_link_url` +
+   `payment_correlation_id` no anúncio/produto e a cobrança em
+   `product_payment_charges`; o post divulgado inclui esse link.
+3. O webhook `OPENPIX:CHARGE_COMPLETED` reconhece o `correlationID` do
+   produto, registra a venda em `product_sales` (idempotente) e, se a
+   cobrança tiver `group_number`, credita a comissão do afiliado em
+   `affiliate_sales` (base = `commission_base_cents` do anúncio, senão o
+   valor bruto). Cobrança expirada marca `expired`.
+4. **Saldo e saque**: a tela mostra saldo da subconta (consultado na Woovi;
+   se indisponível, estimativa local rotulada), taxa aplicada e vendas. O
+   saque pede confirmação mostrando valor, **taxa de saque** (padrão
+   R$ 2,90 — markup sobre o custo Woovi de R$ 1,00 por saque de subconta;
+   `WITHDRAWAL_FEE_CENTS` no env ou por tenant) e líquido. A taxa é debitada
+   da subconta para a conta principal
+   (`POST /api/v1/subaccount/{pixKey}/debit`) e o líquido é sacado
+   (`POST /api/v1/subaccount/{pixKey}/withdraw {value}`) para a chave Pix do
+   lojista. Se o saque falhar depois do débito, fica `fee_debited` e o retry
+   retoma só o saque, sem debitar a taxa de novo. Confirmação final chega
+   pelos webhooks `OPENPIX:MOVEMENT_CONFIRMED/FAILED` (registrar esses
+   eventos no painel Woovi junto dos demais).
+5. **Habilitação comercial**: split/subconta precisa estar habilitado na
+   conta da Multi pelo suporte da Woovi, e o AppID precisa dos escopos de
+   cobrança e subconta (criar, saldo, débito e saque). Sem isso, a tela
+   mostra o erro da Woovi com essa orientação — nenhuma cobrança é gerada
+   silenciosamente na conta errada. Erro honesto também sem preço, sem chave
+   Pix cadastrada ou sem `OPENPIX_APP_ID`. A estrutura contábil/fiscal de
+   marketplace (receber pela Multi e repassar) deve ser validada com o
+   contador, como a própria Woovi orienta.
+
+Schema idempotente nos três lugares (`db/init.sql`,
+`db/migrate-photo-ads.sql`, runtime `ensurePhotoAdSchema()`). Endpoints:
+`POST /api/ads/from-photo/analyze`, `POST /api/ads/from-photo`,
+`GET /api/ads/:id/media`, `POST /api/ads/:id/creative`,
+`POST /api/ads/:id/video`, `POST /api/ads/:id/payment-link`,
+`POST /api/products/:id/payment-link`, `GET /api/ad-media/:publicId`,
+`GET/PUT /api/receiving`, `POST /api/receiving/withdraw`,
+`POST /api/receiving/withdrawals/:id/retry`. Textos do painel em pt/en/es.
