@@ -674,20 +674,46 @@ function stripeSignatureValid(rawBody, header) {
   return given.length === expected.length &&
     crypto.timingSafeEqual(Buffer.from(given), Buffer.from(expected));
 }
-function openpixSignatureValid(rawBody, req) {
+let wooviPublicKeysCache = { keys: [], fetchedAt: 0 };
+async function wooviPublicKeys() {
+  // A chave pública da Woovi é publicada em endpoint aberto
+  // (GET /api/v1/webhook/public-keys, sem autenticação), com cache de 1h.
+  // OPENPIX_WEBHOOK_PUBLIC_KEY no .env, se definida, entra como extra.
+  const keys = [];
+  if (OPENPIX_WEBHOOK_PUBLIC_KEY) {
+    let pem = OPENPIX_WEBHOOK_PUBLIC_KEY.trim();
+    if (!pem.includes('BEGIN')) pem = Buffer.from(pem, 'base64').toString('utf8');
+    keys.push(pem);
+  }
+  if (Date.now() - wooviPublicKeysCache.fetchedAt < 3600 * 1000 && wooviPublicKeysCache.keys.length) {
+    return keys.concat(wooviPublicKeysCache.keys);
+  }
+  try {
+    const r = await fetch(OPENPIX_API_BASE + '/api/v1/webhook/public-keys');
+    if (r.ok) {
+      const data = await r.json();
+      const list = Array.isArray(data) ? data : (data.keys || data.publicKeys || []);
+      const fetched = list.map((k) => (typeof k === 'string' ? k : k.key)).filter(Boolean);
+      if (fetched.length) wooviPublicKeysCache = { keys: fetched, fetchedAt: Date.now() };
+    }
+  } catch (e) { /* mantém cache anterior */ }
+  return keys.concat(wooviPublicKeysCache.keys);
+}
+async function openpixSignatureValid(rawBody, req) {
   // Esquema recomendado da Woovi: RSA-SHA256 em x-webhook-signature,
-  // verificado com a chave pública da conta (OPENPIX_WEBHOOK_PUBLIC_KEY,
-  // PEM ou base64 do PEM). Fallback legado: HMAC-SHA1 base64 em
+  // verificado com a chave pública publicada pela Woovi (aceita qualquer
+  // chave da lista, para rotação). Fallback legado: HMAC-SHA1 base64 em
   // x-openpix-signature com OPENPIX_WEBHOOK_SECRET.
   const rsaSig = req.headers['x-webhook-signature'];
-  if (OPENPIX_WEBHOOK_PUBLIC_KEY && rsaSig) {
-    try {
-      let pem = OPENPIX_WEBHOOK_PUBLIC_KEY.trim();
-      if (!pem.includes('BEGIN')) pem = Buffer.from(pem, 'base64').toString('utf8');
-      const verify = crypto.createVerify('RSA-SHA256');
-      verify.update(rawBody); verify.end();
-      return verify.verify(pem, Buffer.from(String(rsaSig), 'base64'));
-    } catch (e) { return false; }
+  if (rsaSig) {
+    for (const pem of await wooviPublicKeys()) {
+      try {
+        const verify = crypto.createVerify('RSA-SHA256');
+        verify.update(rawBody); verify.end();
+        if (verify.verify(pem, Buffer.from(String(rsaSig), 'base64'))) return true;
+      } catch (e) { /* tenta a próxima chave */ }
+    }
+    return false;
   }
   const hmacSig = req.headers['x-openpix-signature'];
   if (OPENPIX_WEBHOOK_SECRET && hmacSig) {
@@ -1042,12 +1068,9 @@ async function handle(req, res) {
     } catch (e) { return serverError(res, e); }
   }
   if (p === '/api/webhooks/openpix' && method === 'POST') {
-    if (!OPENPIX_WEBHOOK_PUBLIC_KEY && !OPENPIX_WEBHOOK_SECRET) {
-      return send(res, 503, { error: 'Webhook OpenPix não configurado (OPENPIX_WEBHOOK_PUBLIC_KEY ou OPENPIX_WEBHOOK_SECRET)' });
-    }
     try {
       const raw = await readBody(req, 1024 * 1024);
-      if (!openpixSignatureValid(raw, req)) return send(res, 400, { error: 'Assinatura inválida' });
+      if (!(await openpixSignatureValid(raw, req))) return send(res, 400, { error: 'Assinatura inválida' });
       if (!requireDb(res)) return;
       const event = JSON.parse(raw.toString('utf8'));
       const eventName = String(event.event || '');
