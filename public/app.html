@@ -587,7 +587,7 @@ const PLAN_NAMES={free:'Free',ini:'Iniciante',pro:'Pro',cre:'Creators',emp:'Empr
     $('side-email').textContent=(d.user&&d.user.email)||'';
     $('side-avatar').textContent=(((d.tenant&&d.tenant.name)||'M').trim()[0]||'M').toUpperCase();
     $('top-plan-badge').textContent='Plano '+planName;
-    loadWhatsApp();loadAffiliates();loadAds();loadAi();loadCredits();loadReceiving();applyPhotoI18n();
+    loadWhatsApp();loadAffiliates();loadAds();loadAi();if(typeof loadCredits==='function')loadCredits();loadReceiving();applyPhotoI18n();
   }catch(e){console.error('Falha ao iniciar o painel:',e);document.body.insertAdjacentHTML('afterbegin','<div style="background:#fee;color:#900;padding:14px;text-align:center;font-weight:700">Erro ao carregar o painel: '+String(e&&e.message||e)+'</div>');}
 })();
 
@@ -1289,6 +1289,7 @@ document.addEventListener('click',async(ev)=>{
   }catch(e){msg('credits-msg',e.message,false);}
   btn.disabled=false;
 });
+if(typeof csrf!=='undefined'&&csrf)loadCredits();
 </script>
 </body>
 </html>
