@@ -724,6 +724,15 @@ async function openpixSignatureValid(rawBody, req) {
   }
   return false;
 }
+async function qrFromBrCode(brCode) {
+  // Gera o QR no nosso servidor a partir do copia-e-cola: não depende da
+  // URL de imagem da Woovi, que não carrega no navegador.
+  if (!brCode) return null;
+  try {
+    const QRCode = require('qrcode');
+    return await QRCode.toDataURL(brCode, { width: 440, margin: 1 });
+  } catch (e) { return null; }
+}
 async function qrImageDataUri(url) {
   // A URL da imagem do QR da Woovi nem sempre carrega direto no navegador
   // (host de sandbox/produção). Buscamos no servidor e embutimos em base64.
@@ -1374,7 +1383,7 @@ async function handle(req, res) {
       await recordPendingPayment({ provider: 'openpix', externalId: correlationID, tenantId: req.session.tenantId, plan, period, currency: 'BRL', amountCents: amount });
       return send(res, 200, {
         provider: 'openpix', correlation_id: correlationID, currency: 'BRL', amount_cents: amount,
-        br_code: charge.brCode || null, qr_code_image: await qrImageDataUri(charge.qrCodeImage),
+        br_code: charge.brCode || null, qr_code_image: await qrFromBrCode(charge.brCode) || await qrImageDataUri(charge.qrCodeImage),
         payment_link_url: charge.paymentLinkUrl || null,
       });
     } catch (e) { return serverError(res, e); }
@@ -1447,7 +1456,7 @@ async function handle(req, res) {
         provider: 'openpix', recurring: true, correlation_id: correlationID,
         currency: 'BRL', amount_cents: amount, billing_period: period,
         status: 'pending_authorization',
-        br_code: recurring.emv || null, qr_code_image: null,
+        br_code: recurring.emv || null, qr_code_image: await qrFromBrCode(recurring.emv),
         payment_link_url: sub.paymentLinkUrl || null,
       });
     } catch (e) { return serverError(res, e); }
