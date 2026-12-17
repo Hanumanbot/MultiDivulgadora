@@ -724,6 +724,20 @@ async function openpixSignatureValid(rawBody, req) {
   }
   return false;
 }
+async function qrImageDataUri(url) {
+  // A URL da imagem do QR da Woovi nem sempre carrega direto no navegador
+  // (host de sandbox/produção). Buscamos no servidor e embutimos em base64.
+  if (!url || typeof url !== 'string') return null;
+  if (url.startsWith('data:')) return url;
+  try {
+    const r = await fetch(url, { headers: { Authorization: OPENPIX_APP_ID } });
+    if (!r.ok) return url;
+    const type = r.headers.get('content-type') || 'image/png';
+    if (!type.startsWith('image/')) return url;
+    const buf = Buffer.from(await r.arrayBuffer());
+    return 'data:' + type + ';base64,' + buf.toString('base64');
+  } catch (e) { return url; }
+}
 const AFFILIATE_MARKETPLACES = ['shopee', 'tiktok', 'mercado_livre', 'outro'];
 function validCommissionPct(v) {
   const n = typeof v === 'string' ? Number(v.replace(',', '.')) : Number(v);
@@ -1360,7 +1374,7 @@ async function handle(req, res) {
       await recordPendingPayment({ provider: 'openpix', externalId: correlationID, tenantId: req.session.tenantId, plan, period, currency: 'BRL', amountCents: amount });
       return send(res, 200, {
         provider: 'openpix', correlation_id: correlationID, currency: 'BRL', amount_cents: amount,
-        br_code: charge.brCode || null, qr_code_image: charge.qrCodeImage || null,
+        br_code: charge.brCode || null, qr_code_image: await qrImageDataUri(charge.qrCodeImage),
         payment_link_url: charge.paymentLinkUrl || null,
       });
     } catch (e) { return serverError(res, e); }
