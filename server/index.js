@@ -3391,7 +3391,7 @@ async function handle(req, res) {
       const charge = data && data.charge ? data.charge : null;
       if (!r.ok || !charge) {
         console.error('[openpix] cobrança falhou:', r.status, data && (data.error || data.message));
-        return send(res, 502, { error: 'Não foi possível criar a cobrança Pix na OpenPix — tente novamente.' });
+        return send(res, 502, { error: 'Não foi possível criar a cobrança Pix — tente novamente.' });
       }
       await recordPendingPayment({ provider: 'openpix', externalId: correlationID, tenantId: req.session.tenantId, plan, period, currency: 'BRL', amountCents: amount });
       return send(res, 200, {
@@ -3459,7 +3459,7 @@ async function handle(req, res) {
       if (!r.ok || !sub) {
         await query("UPDATE subscriptions SET status='cancelled', cancelled_at=now(), updated_at=now() WHERE id=$1", [subId]);
         console.error('[openpix] assinatura recorrente falhou:', r.status, data && (data.error || data.message));
-        return send(res, 502, { error: 'Não foi possível criar a assinatura Pix recorrente na OpenPix — confira os dados e tente novamente.' });
+        return send(res, 502, { error: 'Não foi possível criar a assinatura Pix recorrente — confira os dados e tente novamente.' });
       }
       const recurring = sub.pixRecurring || {};
       await query(
@@ -3509,7 +3509,7 @@ async function handle(req, res) {
       if (!resp.ok) {
         const data = await resp.json().catch(() => ({}));
         console.error('[openpix] cancelamento falhou:', resp.status, data && (data.error || data.message));
-        return send(res, 502, { error: 'Não foi possível cancelar na OpenPix — a assinatura continua ativa. Tente novamente.' });
+        return send(res, 502, { error: 'Não foi possível cancelar agora — a assinatura continua ativa. Tente novamente.' });
       }
       await query("UPDATE subscriptions SET status='cancelled', cancelled_at=now(), updated_at=now() WHERE id=$1", [sub.id]);
       return send(res, 200, { cancelled: true });
@@ -3655,7 +3655,7 @@ async function handle(req, res) {
       if (!r.ok || !charge) {
         console.error('[openpix] compra de créditos falhou:', r.status,
           data && (data.error || data.message));
-        return send(res, 502, { error: 'Não foi possível criar a cobrança Pix na OpenPix — tente novamente.' });
+        return send(res, 502, { error: 'Não foi possível criar a cobrança Pix — tente novamente.' });
       }
       await query(
         `INSERT INTO ai_credit_purchases
@@ -4030,7 +4030,7 @@ async function handle(req, res) {
             note: 'Subconta criada/vinculada na conta Woovi da Multi. As vendas dos seus produtos caem nela via split; o saque vai para esta chave Pix.',
           });
         } catch (e) {
-          return send(res, 502, { error: 'Chave Pix guardada, mas a subconta não foi criada agora: ' + e.message, saved: true, status: 'error' });
+          return send(res, 502, { error: 'Chave Pix guardada, mas os recebimentos não foram ativados agora. Tente salvar de novo em instantes.' + e.message, saved: true, status: 'error' });
         }
       }
       const withdrawRetry = p.match(/^\/api\/receiving\/withdrawals\/(\d+)\/retry$/);
@@ -4053,7 +4053,7 @@ async function handle(req, res) {
             return send(res, 400, { error: 'Cadastre sua chave Pix em Recebimentos antes de sacar.' });
           }
           if (!OPENPIX_APP_ID) {
-            return send(res, 503, { error: 'OpenPix/Woovi da plataforma não configurada (OPENPIX_APP_ID) — nenhum saque foi feito.' });
+            return send(res, 503, { error: 'Recebimentos ainda não estão ativos — nenhum saque foi feito.' });
           }
           let active;
           try { active = await ensureSubaccount(tid, tenantName); }
@@ -4067,7 +4067,7 @@ async function handle(req, res) {
             return send(res, 400, { error: 'Informe um valor de saque maior que zero (centavos). Saldo atual: ' + brlText(balance) + '.' });
           }
           if (amount > balance) {
-            return send(res, 400, { error: 'Valor acima do saldo da subconta (' + brlText(balance) + ').' });
+            return send(res, 400, { error: 'Valor acima do seu saldo (' + brlText(balance) + ').' });
           }
           const fee = withdrawalFeeFor(active);
           const net = amount - fee;
@@ -4095,7 +4095,7 @@ async function handle(req, res) {
             } catch (e) {
               await query("UPDATE tenant_withdrawals SET status='failed', detail=$1, updated_at=now() WHERE id=$2",
                 [('Taxa de saque não debitada: ' + e.message).slice(0, 500), withdrawal.id]);
-              return send(res, 502, { error: 'Não foi possível debitar a taxa de saque da subconta — nenhum saque foi feito. ' + e.message });
+              return send(res, 502, { error: 'Não foi possível concluir o saque agora — nenhum valor saiu.' + e.message });
             }
             const upd = await query(
               "UPDATE tenant_withdrawals SET status='fee_debited', updated_at=now() WHERE id=$1 RETURNING *",
@@ -4111,7 +4111,7 @@ async function handle(req, res) {
           await query('UPDATE tenant_withdrawals SET detail=$1, updated_at=now() WHERE id=$2',
             [e.message.slice(0, 500), withdrawal.id]);
           return send(res, 502, {
-            error: 'A taxa de saque já foi debitada da subconta, mas o saque não saiu agora: ' + e.message
+            error: 'A taxa de saque já foi debitada, mas o saque não saiu agora. Tente de novo em instantes.' + e.message
               + ' Tente de novo pelo botão de nova tentativa — a taxa não será debitada outra vez.',
             withdrawal_id: withdrawal.id, status: 'fee_debited',
           });

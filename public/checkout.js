@@ -1,4 +1,4 @@
-/* Checkout de assinatura — Stripe (cartão) e OpenPix/Woovi (Pix avulso e
+/* Checkout de assinatura — Stripe (cartão) e Pix (avulso e
  * Pix recorrente/Pix Automático). Pix aparece em todas as regiões, inclusive
  * en/USD (Multi Promoter), sempre cobrado em BRL — a interface avisa.
  * O plano só é ativado pelo webhook confirmado no servidor; o retorno do

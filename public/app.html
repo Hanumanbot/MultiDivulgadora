@@ -163,6 +163,7 @@ td .mut{font-size:13px}
 .modal .btn{margin-top:14px}
 
 /* ---------- Responsive ---------- */
+@media(max-width:560px){.journey-steps li{flex-wrap:wrap}.journey-steps .btn{width:100%}}
 @media(max-width:860px){
   .layout{grid-template-columns:1fr}
   .sidebar{position:fixed;inset:0 auto 0 0;width:272px;max-width:84vw;z-index:50;transform:translateX(-105%);transition:transform .25s cubic-bezier(.22,.8,.32,1);box-shadow:none}
@@ -183,6 +184,7 @@ td .mut{font-size:13px}
   *,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}
   html{scroll-behavior:auto}
 }
+.set-label{margin:22px 4px 10px;font-size:15px;text-transform:uppercase;letter-spacing:.06em;color:#5b6b8c}.journey-bar{height:10px;background:#e8edf9;border-radius:99px;overflow:hidden;margin:10px 0}.journey-bar>div{height:100%;background:linear-gradient(92deg,var(--orange),#ffc133);border-radius:99px;transition:width .4s}.journey-steps{list-style:none;margin:12px 0;padding:0;display:grid;gap:10px}.journey-steps li{display:flex;gap:12px;align-items:center;background:#f7f9ff;border:1.5px solid #e2e9fa;border-radius:14px;padding:12px 14px}.journey-steps li.done{opacity:.65}.journey-steps .j-num{flex:none;width:30px;height:30px;border-radius:50%;background:#1e3a8a;color:#fff;display:grid;place-items:center;font-weight:800}.journey-steps li.done .j-num{background:#16a34a}.journey-steps .j-txt{flex:1;min-width:0}.journey-steps b{display:block}.journey-steps span{color:#5b6b8c;font-size:14px}
 </style>
 </head>
 <body>
@@ -198,6 +200,7 @@ td .mut{font-size:13px}
     <a class="nav-item" href="#anuncios" data-nav="anuncios"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11v3l4 1 11 5V5L7 10l-4 1z"/><path d="M7 15v4a2 2 0 0 0 4 0v-3.2"/><path d="M18 9a4 4 0 0 1 0 7"/></svg>Banco de anúncios</a>
     <a class="nav-item" href="#recebimentos" data-nav="recebimentos"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="3"/><path d="M3 10h18M7 15h4"/></svg><span data-p18n="navReceiving">Recebimentos</span></a>
     <a class="nav-item" href="#vendas" data-nav="vendas"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 6.5v11M15 8.6c-.6-1-1.7-1.5-3-1.5-1.8 0-3 .9-3 2.2 0 3 6.2 1.6 6.2 4.3 0 1.3-1.4 2.2-3.2 2.2-1.4 0-2.6-.6-3.2-1.7"/></svg>Registrar venda</a>
+    <a class="nav-item" href="#configuracoes" data-nav="configuracoes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z"/></svg>Configurações</a>
   </nav>
   <div class="side-foot">
     <div class="side-user"><span class="avatar" id="side-avatar" aria-hidden="true">M</span><span class="side-user-txt"><b id="side-tenant">Minha conta</b><span id="side-email"></span></span></div>
@@ -214,6 +217,13 @@ td .mut{font-size:13px}
 </div>
 
 <section id="visao-geral">
+<div class="card" id="journey" hidden style="border:2px solid var(--orange)">
+  <div class="card-head"><div><h2>Primeiros passos</h2><p class="sub">Cinco passos pra sua operação divulgar sozinha. Faça na ordem, pule e volte quando quiser.</p></div></div>
+  <div class="journey-bar"><div id="journey-fill"></div></div>
+  <p class="sub" id="journey-count"></p>
+  <ol id="journey-steps" class="journey-steps"></ol>
+  <button class="btn-ghost" type="button" id="journey-skip" style="color:var(--ink)">Pular por agora</button>
+</div>
 <div class="kpis">
   <div class="kpi hot"><div class="kpi-top"><span class="kpi-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.5 5.3 5.5.7-4 4 1 5.7-5-2.8-5 2.8 1-5.7-4-4 5.5-.7z"/></svg></span><span class="k-label">Plano</span></div><div class="k-value" id="kpi-plan">—</div><div class="k-sub">plano da sua conta</div></div>
   <div class="kpi"><div class="kpi-top"><span class="kpi-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.5 8.5 0 0 1-12.4 7.5L3 21l2-5.4A8.5 8.5 0 1 1 21 11.5z"/></svg></span><span class="k-label">Grupos de WhatsApp</span></div><div class="k-value" id="kpi-groups">—</div><div class="k-sub">grupos cadastrados</div></div>
@@ -223,32 +233,9 @@ td .mut{font-size:13px}
   <div class="kpi hot"><div class="kpi-top"><span class="kpi-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19V10M10 19V5M16 19v-8M21 19H3"/></svg></span><span class="k-label">Total vendido</span></div><div class="k-value" id="kpi-sold">—</div><div class="k-sub">via afiliados</div></div>
   <div class="kpi hot"><div class="kpi-top"><span class="kpi-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="3"/><path d="M3 10h18M7 15h4"/></svg></span><span class="k-label">Comissão a receber</span></div><div class="k-value" id="kpi-receivable">—</div><div class="k-sub">a pagar aos afiliados</div></div>
 </div>
-<div class="card" id="subscription-card" style="margin-bottom:18px">
-  <div><h2>Assinatura</h2><p class="sub"><span>Plano atual</span>: <b id="sub-current-plan">—</b></p></div>
-  <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px">
-    <select id="sub-plan" aria-label="Plano">
-      <option value="ini">Iniciante</option><option value="pro">Pro</option>
-      <option value="cre">Creators</option><option value="emp">Empresarial</option>
-    </select>
-    <select id="sub-period" aria-label="Período">
-      <option value="monthly">Mensal</option><option value="annual">Anual (-20%)</option>
-    </select>
-    <button class="btn" type="button" id="sub-go">Assinar agora</button>
-  </div>
-  <p class="sub" id="sub-price" style="margin-top:10px"></p>
-  <div id="sub-recurring-status" style="margin-top:10px"></div>
-</div>
-<div class="card">
-  <div class="card-head"><span class="card-ico hot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4"/></svg></span>
+M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4"/></svg></span>
   <div><h2>Vendas por afiliado</h2><p class="sub">Quem mais vendeu até agora, pelo total registrado.</p></div></div>
   <div id="chart-affiliates"><p class="mut">Carregando...</p></div>
-</div>
-<div class="card">
-  <div class="card-head"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 21V8l8-5 8 5v13"/><path d="M9 21v-6h6v6"/></svg></span>
-  <div><h2 id="tenant-name">Carregando...</h2><p class="sub" id="user-line"></p></div></div>
-  <div class="row"><span>Plano</span><b id="plan">—</b></div>
-  <div class="row"><span>Nome</span><b id="user-name">—</b></div>
-  <div class="row"><span>E-mail</span><b id="user-email">—</b></div>
 </div>
 </section>
 
@@ -311,54 +298,13 @@ td .mut{font-size:13px}
 <section id="ia" hidden>
 <div class="card">
   <div class="card-head"><span class="card-ico hot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 4.6L18 9l-4.2 1.4L12 15l-1.8-4.6L6 9l4.2-1.4z"/><path d="M19 15l.8 2L22 18l-2.2 1L19 21l-.8-2L16 18l2.2-1z"/></svg></span>
-  <div><h2 data-ai-title>IA dos grupos</h2><p class="sub" data-ai-sub>Posts, respostas e moderação com a sua IA. Tudo desligado até você ligar por grupo.</p></div></div>
+  <div><h2 data-ai-title>IA dos grupos</h2><p class="sub"><a href="#configuracoes" data-goto="configuracoes">Ajustar IA, instruções e limites em Configurações →</a></p><p class="sub" data-ai-sub>Posts, respostas e moderação com a sua IA. Tudo desligado até você ligar por grupo.</p></div></div>
   <div class="alert alert-warn"><span data-ai-warning>Automação pode banir o número no WhatsApp e as respostas consomem a sua IA (BYOK, custo por uso no seu provedor). Use número dedicado, ligue grupo por grupo e revise os posts antes de agendar. Ao ligar respostas/moderação, as mensagens dos grupos são lidas e registradas para auditoria.</span></div>
-  <div id="ai-msg"></div>
   <div class="kpis" style="margin:14px 0">
     <div class="kpi"><div class="k-label" data-ai-kpi-replies>Respostas hoje</div><div class="k-value" id="ai-kpi-replies">—</div></div>
     <div class="kpi"><div class="k-label" data-ai-kpi-messages>Mensagens lidas hoje</div><div class="k-value" id="ai-kpi-messages">—</div></div>
     <div class="kpi"><div class="k-label" data-ai-kpi-moderations>Moderações hoje</div><div class="k-value" id="ai-kpi-moderations">—</div></div>
   </div>
-  <h3 data-ai-conn-title>Sua IA (BYOK)</h3>
-  <p class="sub" id="ai-conn-status">Carregando...</p>
-  <form id="ai-conn-form">
-  <div class="frow">
-  <div><label for="ai-provider" data-p18n="aiProvider">Provedor de IA (texto e visão)</label><select id="ai-provider"><option value="anthropic" data-p18n="aiProviderAnthropic" selected>Claude (Anthropic) — padrão</option><option value="gemini" data-p18n="aiProviderGemini">Gemini (Google)</option><option value="openai-compatible" data-p18n="aiProviderOpenAi">OpenAI / compatível</option></select></div>
-  <div><label for="ai-model" data-p18n="aiModel">Modelo</label><input id="ai-model" value="claude-sonnet-5-5"></div>
-  <div><label for="ai-base" data-p18n="aiBaseUrl">Base URL</label><input id="ai-base" type="url" value="https://api.anthropic.com/v1"></div>
-  <div><label for="ai-key" data-p18n="aiApiKey">Chave de API (fica cifrada, nunca é mostrada)</label><input id="ai-key" type="password" autocomplete="off" placeholder="Cole a chave da Anthropic"></div>
-  <p class="sub" id="ai-provider-help" style="grid-column:1/-1;margin:0">Claude usa a Messages API da Anthropic para posts, respostas, moderação e análise de foto. Cole uma chave da Anthropic; o modelo padrão é claude-sonnet-5-5.</p>
-  <div><label for="ai-vision-model" data-p18n="aiVisionModel">Modelo de visão (foto → anúncio; vazio = modelo acima)</label><input id="ai-vision-model" placeholder="Ex.: claude-sonnet-5-5"></div>
-  <p class="sub" data-p18n="aiVideoClaudeNote" style="grid-column:1/-1;margin:0">Claude não gera vídeo. Para foto → vídeo, conecte separadamente um provedor Gemini/Veo ou compatível abaixo; a chave do Claude não é usada no vídeo.</p>
-  <div><label for="ai-video-provider" data-p18n="aiVideoProvider">Provedor de vídeo (foto → vídeo)</label><select id="ai-video-provider"><option value="" data-p18n="aiVideoNone">Nenhum</option><option value="gemini-omni">Gemini Omni</option><option value="gemini-veo">Gemini Veo</option><option value="openai-compatible">Compatível (OpenAI)</option></select></div>
-  <div><label for="ai-video-model" data-p18n="aiVideoModel">Modelo de vídeo</label><input id="ai-video-model" placeholder="Ex.: veo-3.1-fast-generate-preview"></div>
-  <div><label for="ai-video-base" data-p18n="aiVideoBase">Base URL do vídeo (opcional)</label><input id="ai-video-base" type="url" placeholder="https://generativelanguage.googleapis.com/v1beta"></div>
-  <div><label for="ai-video-key" data-p18n="aiVideoKey">Chave de vídeo (cifrada; vazio = usa a chave de IA)</label><input id="ai-video-key" type="password" autocomplete="off" placeholder="Cole a chave do provedor de vídeo"></div>
-  </div>
-  <button class="btn" type="submit" data-ai-save-conn>Salvar conexão de IA</button>
-  </form>
-</div>
-<div class="card">
-  <div class="card-head"><div><h2>Créditos de IA</h2><p class="sub">Geração com a IA da plataforma: imagem 5 créditos, vídeo lite 50, vídeo fast 100. Débito só no sucesso; com sua IA (BYOK) não debita.</p></div></div>
-  <div id="credits-msg"></div>
-  <div class="kpis" style="margin:14px 0">
-    <div class="kpi"><div class="k-label">Disponível</div><div class="k-value" id="credits-available">—</div></div>
-    <div class="kpi"><div class="k-label">Incluídos do plano</div><div class="k-value" id="credits-included">—</div></div>
-    <div class="kpi"><div class="k-label">Pacotes comprados</div><div class="k-value" id="credits-purchased">—</div></div>
-    <div class="kpi"><div class="k-label">Reservados</div><div class="k-value" id="credits-reserved">—</div></div>
-  </div>
-  <p class="sub" id="credits-note">Carregando...</p>
-  <h3>Comprar pacote (validade de 90 dias)</h3>
-  <div id="credits-packs" style="display:flex;gap:10px;flex-wrap:wrap;margin:10px 0"></div>
-  <div id="credits-result"></div>
-  <h3>Extrato de créditos</h3>
-  <div class="table-wrap"><table><thead><tr><th>Quando</th><th>Descrição</th><th>Créditos</th><th>Saldo</th></tr></thead>
-  <tbody id="credits-ledger"><tr><td colspan="4" class="mut">Carregando...</td></tr></tbody></table></div>
-</div>
-<div class="card">
-  <div class="card-head"><div><h2 data-ai-groups-title>Configuração por grupo</h2><p class="sub" data-ai-groups-sub>Ligue só o que quiser em cada grupo. Moderação padrão: só sinalizar.</p></div></div>
-  <div id="ai-groups"><p class="mut">Carregando...</p></div>
-  <div id="ai-conn-limits"></div>
 </div>
 <div class="card">
   <div class="card-head"><div><h2 data-ai-posts-title>Post com IA</h2><p class="sub" data-ai-posts-sub>Escolha a oferta e os grupos, revise o texto gerado e só então agende.</p></div></div>
@@ -390,18 +336,8 @@ td .mut{font-size:13px}
 <section id="afiliados" hidden>
 <div class="card">
   <div class="card-head"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><path d="M16 5.2a3.5 3.5 0 0 1 0 6.1M18.5 14.9c1.7.8 2.5 2.4 2.5 5.1"/></svg></span>
-  <div><h2>Afiliados</h2><p class="sub">Cada afiliado tem seu grupo (ex.: grupo 17) e sua comissão. A venda registrada entra no acumulado dele.</p></div></div>
+  <div><h2>Afiliados</h2><p class="sub"><a href="#configuracoes" data-goto="configuracoes">Taxa de entrada em Configurações →</a></p><p class="sub">Cada afiliado tem seu grupo (ex.: grupo 17) e sua comissão. A venda registrada entra no acumulado dele.</p></div></div>
   <div id="aff-msg"></div>
-  <h3>Programa de afiliados</h3>
-  <p class="sub">Taxa única de entrada opcional: o afiliado fica pendente até pagar via Pix (split para sua subconta). O convite é o link onde ele define a senha da área dele.</p>
-  <form id="aff-program-form">
-  <div class="frow">
-  <div><label><input type="checkbox" id="aff-fee-enabled"> Cobrar taxa de entrada</label></div>
-  <div><label for="aff-fee-value">Valor da taxa (R$)</label><input id="aff-fee-value" type="number" min="0" step="0.01" placeholder="49,90"></div>
-  </div>
-  <button class="btn" type="submit">Salvar programa</button>
-  </form>
-  <div class="divider"></div>
   <div class="table-wrap"><table><thead><tr><th>Afiliado</th><th>Grupo</th><th>Comissão</th><th>Vendas</th><th>Acumulado</th><th>A receber</th><th>Acesso</th></tr></thead>
   <tbody id="aff-rows"><tr><td colspan="7" class="mut">Carregando...</td></tr></tbody></table></div>
   <div class="divider"></div>
@@ -460,10 +396,10 @@ td .mut{font-size:13px}
   <p class="sub" data-p18n="photoVideoNote">O vídeo é gerado pelo seu provedor de vídeo (BYOK) e pode levar minutos. Sem provedor de vídeo conectado, a imagem continua funcionando e o vídeo mostra o erro aqui.</p>
   <div class="frow">
     <label><input type="checkbox" id="photo-create-product"> <span data-p18n="photoCreateProduct">Também cadastrar como produto da loja</span></label>
-    <label><input type="checkbox" id="photo-paylink" checked> <span data-p18n="photoPayLink">Gerar link de pagamento Pix (split para minha subconta)</span></label>
+    <label><input type="checkbox" id="photo-paylink" checked> <span data-p18n="photoPayLink">Gerar link de pagamento Pix</span></label>
     <div><label for="photo-group-number" data-p18n="photoGroupNumber">Nº do grupo do afiliado (opcional)</label><input id="photo-group-number" type="number" min="1" step="1"></div>
   </div>
-  <p class="sub" data-p18n="photoSplitNote">O recebimento é processado pela Multi (conta Woovi da plataforma) com split: a sua parte cai na sua subconta, descontada a taxa da plataforma do seu plano. Você não precisa de conta Woovi própria. Cadastre sua chave Pix em Recebimentos.</p>
+  <p class="sub" data-p18n="photoSplitNote">O recebimento é processado pela Multi: de cada venda, a taxa da plataforma do seu plano é descontada e o restante fica no seu saldo para saque. Cadastre sua chave Pix em Configurações.</p>
   <button class="btn" type="button" id="photo-save" data-p18n="photoSave">Salvar anúncio</button>
   <div id="photo-result" style="margin-top:14px"></div>
   <div id="photo-share" hidden>
@@ -504,25 +440,15 @@ td .mut{font-size:13px}
 <section id="recebimentos" hidden>
 <div class="card">
   <div class="card-head"><span class="card-ico hot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="3"/><path d="M3 10h18M7 15h4"/></svg></span>
-  <div><h2 data-p18n="recvTitle">Recebimentos</h2><p class="sub" data-p18n="recvSub">Vendas dos seus produtos com link de pagamento Pix.</p></div></div>
-  <div class="alert alert-warn"><span data-p18n="recvTerms">O recebimento é processado pela Multi (conta Woovi da plataforma) com split para a sua subconta: de cada venda, a taxa da plataforma do seu plano fica com a Multi e o restante fica reservado na sua subconta até você sacar para a sua chave Pix, com a taxa de saque mostrada antes de confirmar. Você não precisa de conta Woovi própria.</span></div>
+  <div><h2 data-p18n="recvTitle">Recebimentos</h2><p class="sub"><a href="#configuracoes" data-goto="configuracoes">Sua chave Pix em Configurações →</a></p><p class="sub" data-p18n="recvSub">Vendas dos seus produtos com link de pagamento Pix.</p></div></div>
+  <div class="alert alert-warn"><span data-p18n="recvTerms">O recebimento é processado pela Multi: de cada venda, a taxa da plataforma do seu plano fica com a Multi e o restante fica no seu saldo até você sacar para a sua chave Pix, com a taxa de saque mostrada antes de confirmar.</span></div>
   <div id="recv-msg"></div>
   <div class="kpis" style="margin:14px 0">
-    <div class="kpi hot"><div class="k-label" data-p18n="recvBalance">Saldo na subconta</div><div class="k-value" id="recv-balance">—</div><div class="k-sub" id="recv-balance-note"></div></div>
+    <div class="kpi hot"><div class="k-label" data-p18n="recvBalance">Seu saldo</div><div class="k-value" id="recv-balance">—</div><div class="k-sub" id="recv-balance-note"></div></div>
     <div class="kpi"><div class="k-label" data-p18n="recvFee">Taxa da plataforma</div><div class="k-value" id="recv-fee">—</div><div class="k-sub" data-p18n="recvFeeSub">sobre cada venda</div></div>
     <div class="kpi"><div class="k-label" data-p18n="recvWithdrawFee">Taxa de saque</div><div class="k-value" id="recv-withdraw-fee">—</div><div class="k-sub" data-p18n="recvWithdrawFeeSub">por saque</div></div>
     <div class="kpi"><div class="k-label" data-p18n="recvSold">Total vendido</div><div class="k-value" id="recv-sold">—</div><div class="k-sub" id="recv-sold-sub"></div></div>
   </div>
-  <h3 data-p18n="recvPixTitle">Sua chave Pix (subconta e saque)</h3>
-  <p class="sub" id="recv-account-status"></p>
-  <form id="recv-form">
-  <div class="frow">
-    <div><label for="recv-pix-key" data-p18n="recvPixKey">Chave Pix</label><input id="recv-pix-key" autocomplete="off" placeholder="CPF, CNPJ, e-mail, telefone ou chave aleatória"></div>
-    <div><label for="recv-pix-type" data-p18n="recvPixType">Tipo</label><select id="recv-pix-type"><option value="">Detectar</option><option value="cpf">CPF</option><option value="cnpj">CNPJ</option><option value="email">E-mail</option><option value="phone">Telefone</option><option value="random">Aleatória</option></select></div>
-  </div>
-  <button class="btn" type="submit" data-p18n="recvSavePix">Salvar chave e criar subconta</button>
-  </form>
-  <div class="divider"></div>
   <h3 data-p18n="recvWithdrawTitle">Sacar para minha chave Pix</h3>
   <div class="frow">
     <div><label for="recv-amount" data-p18n="recvAmount">Valor (R$, vazio = saldo todo)</label><input id="recv-amount" type="number" min="0" step="0.01"></div>
@@ -540,6 +466,107 @@ td .mut{font-size:13px}
 </div>
 </section>
 
+
+<section id="configuracoes" hidden>
+<div class="card"><div class="card-head"><div><h2>Configurações</h2><p class="sub">Tudo que se ajusta uma vez e fica: conta, plano, IA, recebimentos e afiliados. O dia a dia fica nas outras telas.</p></div></div></div>
+<h3 class="set-label">Conta e plano</h3>
+<div class="card">
+  <div class="card-head"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 21V8l8-5 8 5v13"/><path d="M9 21v-6h6v6"/></svg></span>
+  <div><h2 id="tenant-name">Carregando...</h2><p class="sub" id="user-line"></p></div></div>
+  <div class="row"><span>Plano</span><b id="plan">—</b></div>
+  <div class="row"><span>Nome</span><b id="user-name">—</b></div>
+  <div class="row"><span>E-mail</span><b id="user-email">—</b></div>
+</div>
+
+<div class="card" id="subscription-card" style="margin-bottom:18px">
+  <div><h2>Assinatura</h2><p class="sub"><span>Plano atual</span>: <b id="sub-current-plan">—</b></p></div>
+  <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px">
+    <select id="sub-plan" aria-label="Plano">
+      <option value="ini">Iniciante</option><option value="pro">Pro</option>
+      <option value="cre">Creators</option><option value="emp">Empresarial</option>
+    </select>
+    <select id="sub-period" aria-label="Período">
+      <option value="monthly">Mensal</option><option value="annual">Anual (-20%)</option>
+    </select>
+    <button class="btn" type="button" id="sub-go">Assinar agora</button>
+  </div>
+  <p class="sub" id="sub-price" style="margin-top:10px"></p>
+  <div id="sub-recurring-status" style="margin-top:10px"></div>
+</div>
+
+<h3 class="set-label">Inteligência artificial</h3>
+<div class="card"><div id="ai-msg"></div>
+  <h3 data-ai-conn-title>Sua IA (BYOK)</h3>
+  <p class="sub" id="ai-conn-status">Carregando...</p>
+  <form id="ai-conn-form">
+  <div class="frow">
+  <div><label for="ai-provider" data-p18n="aiProvider">Provedor de IA (texto e visão)</label><select id="ai-provider"><option value="anthropic" data-p18n="aiProviderAnthropic" selected>Claude (Anthropic) — padrão</option><option value="gemini" data-p18n="aiProviderGemini">Gemini (Google)</option><option value="openai-compatible" data-p18n="aiProviderOpenAi">OpenAI / compatível</option></select></div>
+  <div><label for="ai-model" data-p18n="aiModel">Modelo</label><input id="ai-model" value="claude-sonnet-5-5"></div>
+  <div><label for="ai-base" data-p18n="aiBaseUrl">Base URL</label><input id="ai-base" type="url" value="https://api.anthropic.com/v1"></div>
+  <div><label for="ai-key" data-p18n="aiApiKey">Chave de API (fica cifrada, nunca é mostrada)</label><input id="ai-key" type="password" autocomplete="off" placeholder="Cole a chave da Anthropic"></div>
+  <p class="sub" id="ai-provider-help" style="grid-column:1/-1;margin:0">Claude usa a Messages API da Anthropic para posts, respostas, moderação e análise de foto. Cole uma chave da Anthropic; o modelo padrão é claude-sonnet-5-5.</p>
+  <div><label for="ai-vision-model" data-p18n="aiVisionModel">Modelo de visão (foto → anúncio; vazio = modelo acima)</label><input id="ai-vision-model" placeholder="Ex.: claude-sonnet-5-5"></div>
+  <p class="sub" data-p18n="aiVideoClaudeNote" style="grid-column:1/-1;margin:0">Claude não gera vídeo. Para foto → vídeo, conecte separadamente um provedor Gemini/Veo ou compatível abaixo; a chave do Claude não é usada no vídeo.</p>
+  <div><label for="ai-video-provider" data-p18n="aiVideoProvider">Provedor de vídeo (foto → vídeo)</label><select id="ai-video-provider"><option value="" data-p18n="aiVideoNone">Nenhum</option><option value="gemini-omni">Gemini Omni</option><option value="gemini-veo">Gemini Veo</option><option value="openai-compatible">Compatível (OpenAI)</option></select></div>
+  <div><label for="ai-video-model" data-p18n="aiVideoModel">Modelo de vídeo</label><input id="ai-video-model" placeholder="Ex.: veo-3.1-fast-generate-preview"></div>
+  <div><label for="ai-video-base" data-p18n="aiVideoBase">Base URL do vídeo (opcional)</label><input id="ai-video-base" type="url" placeholder="https://generativelanguage.googleapis.com/v1beta"></div>
+  <div><label for="ai-video-key" data-p18n="aiVideoKey">Chave de vídeo (cifrada; vazio = usa a chave de IA)</label><input id="ai-video-key" type="password" autocomplete="off" placeholder="Cole a chave do provedor de vídeo"></div>
+  </div>
+  <button class="btn" type="submit" data-ai-save-conn>Salvar conexão de IA</button>
+  </form>
+
+</div>
+<div class="card">
+  <div class="card-head"><div><h2>Créditos de IA</h2><p class="sub">Geração com a IA da plataforma: imagem 5 créditos, vídeo lite 50, vídeo fast 100. Débito só no sucesso; com sua IA (BYOK) não debita.</p></div></div>
+  <div id="credits-msg"></div>
+  <div class="kpis" style="margin:14px 0">
+    <div class="kpi"><div class="k-label">Disponível</div><div class="k-value" id="credits-available">—</div></div>
+    <div class="kpi"><div class="k-label">Incluídos do plano</div><div class="k-value" id="credits-included">—</div></div>
+    <div class="kpi"><div class="k-label">Pacotes comprados</div><div class="k-value" id="credits-purchased">—</div></div>
+    <div class="kpi"><div class="k-label">Reservados</div><div class="k-value" id="credits-reserved">—</div></div>
+  </div>
+  <p class="sub" id="credits-note">Carregando...</p>
+  <h3>Comprar pacote (validade de 90 dias)</h3>
+  <div id="credits-packs" style="display:flex;gap:10px;flex-wrap:wrap;margin:10px 0"></div>
+  <div id="credits-result"></div>
+  <h3>Extrato de créditos</h3>
+  <div class="table-wrap"><table><thead><tr><th>Quando</th><th>Descrição</th><th>Créditos</th><th>Saldo</th></tr></thead>
+  <tbody id="credits-ledger"><tr><td colspan="4" class="mut">Carregando...</td></tr></tbody></table></div>
+</div>
+
+<div class="card">
+  <div class="card-head"><div><h2 data-ai-groups-title>Configuração por grupo</h2><p class="sub" data-ai-groups-sub>Ligue só o que quiser em cada grupo. Moderação padrão: só sinalizar.</p></div></div>
+  <div id="ai-groups"><p class="mut">Carregando...</p></div>
+  <div id="ai-conn-limits"></div>
+</div>
+
+<h3 class="set-label">Recebimentos</h3>
+<div class="card">
+  <h3 data-p18n="recvPixTitle">Sua chave Pix para saque</h3>
+  <p class="sub" id="recv-account-status"></p>
+  <form id="recv-form">
+  <div class="frow">
+    <div><label for="recv-pix-key" data-p18n="recvPixKey">Chave Pix</label><input id="recv-pix-key" autocomplete="off" placeholder="CPF, CNPJ, e-mail, telefone ou chave aleatória"></div>
+    <div><label for="recv-pix-type" data-p18n="recvPixType">Tipo</label><select id="recv-pix-type"><option value="">Detectar</option><option value="cpf">CPF</option><option value="cnpj">CNPJ</option><option value="email">E-mail</option><option value="phone">Telefone</option><option value="random">Aleatória</option></select></div>
+  </div>
+  <button class="btn" type="submit" data-p18n="recvSavePix">Salvar chave Pix</button>
+  </form>
+
+</div>
+<h3 class="set-label">Afiliados</h3>
+<div class="card">
+  <h3>Programa de afiliados</h3>
+  <p class="sub">Taxa única de entrada opcional: o afiliado fica pendente até pagar via Pix. O convite é o link onde ele define a senha da área dele.</p>
+  <form id="aff-program-form">
+  <div class="frow">
+  <div><label><input type="checkbox" id="aff-fee-enabled"> Cobrar taxa de entrada</label></div>
+  <div><label for="aff-fee-value">Valor da taxa (R$)</label><input id="aff-fee-value" type="number" min="0" step="0.01" placeholder="49,90"></div>
+  </div>
+  <button class="btn" type="submit">Salvar programa</button>
+  </form>
+
+</div>
+</section>
 <section id="vendas" hidden>
 <div class="card">
   <div class="card-head"><span class="card-ico hot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 6.5v11M15 8.6c-.6-1-1.7-1.5-3-1.5-1.8 0-3 .9-3 2.2 0 3 6.2 1.6 6.2 4.3 0 1.3-1.4 2.2-3.2 2.2-1.4 0-2.6-.6-3.2-1.7"/></svg></span>
@@ -797,7 +824,7 @@ $('logout').addEventListener('click',async()=>{
 });
 
 // ---------- IA dos grupos ----------
-let aiGroups=[],aiDrafts=[];
+let aiGroups=[],aiDrafts=[],aiConfigured=false,creditsAvailable=null;
 const AI_PROVIDER_UI={
   anthropic:{model:'claude-sonnet-5-5',base:'https://api.anthropic.com/v1',key:'Cole a chave da Anthropic',keyKey:'aiKeyPlaceholderAnthropic',vision:'Ex.: claude-sonnet-5-5',helpKey:'aiProviderHelpAnthropic',help:'Claude usa a Messages API da Anthropic para posts, respostas, moderação e análise de foto. Cole uma chave da Anthropic; o modelo padrão é claude-sonnet-5-5.'},
   gemini:{model:'gemini-2.5-flash',base:'https://generativelanguage.googleapis.com/v1beta/openai',key:'Cole a chave do Gemini',keyKey:'aiKeyPlaceholderGemini',vision:'Ex.: gemini-2.5-flash',helpKey:'aiProviderHelpGemini',help:'Gemini usa o endpoint compatível com OpenAI do Google para texto e visão.'},
@@ -830,7 +857,7 @@ async function loadAi(){
     $('ai-kpi-replies').textContent=d.counters?d.counters.replies_today:'—';
     $('ai-kpi-messages').textContent=d.counters?d.counters.messages_today:'—';
     $('ai-kpi-moderations').textContent=d.counters?d.counters.moderations_today:'—';
-    $('ai-conn-status').textContent=d.ai_configured
+    aiConfigured=!!d.ai_configured;renderJourney();$('ai-conn-status').textContent=d.ai_configured
       ? tt('aiConfigured','IA conectada. Posts e respostas usam a sua chave (custo no seu provedor).')
       : tt('aiNotConfigured','Nenhuma IA conectada: posts usam o modelo local (não é IA) e respostas automáticas ficam desligadas.');
     try{
@@ -1102,11 +1129,11 @@ $('photo-share-go').addEventListener('click',async(ev)=>{
 });
 async function loadReceiving(){
   try{
-    const d=await api('/api/receiving');recvData=d;
+    const d=await api('/api/receiving');recvData=d;renderJourney();
     const balance=d.balance_cents!==null&&d.balance_cents!==undefined?d.balance_cents:(d.ledger?d.ledger.estimated_balance_cents:null);
     $('recv-balance').textContent=balance===null?'—':brl(balance);
     $('recv-balance-note').textContent=d.balance_cents!==null&&d.balance_cents!==undefined
-      ?tt('recvBalanceWoovi','saldo confirmado na Woovi')
+      ?tt('recvBalanceNote','saldo confirmado')
       :tt('recvBalanceLocal','estimativa local (vendas menos saques)');
     $('recv-fee').textContent=Number(d.platform_fee_pct).toLocaleString('pt-BR')+'%';
     $('recv-withdraw-fee').textContent=brl(d.withdrawal_fee_cents);
@@ -1115,19 +1142,19 @@ async function loadReceiving(){
     const acc=d.account;
     if(acc&&acc.pix_key)$('recv-pix-key').value=acc.pix_key;
     $('recv-account-status').textContent=!d.configured
-      ?tt('recvNotConfigured','A OpenPix/Woovi da plataforma ainda não está configurada: cadastre sua chave Pix e a subconta é criada quando ela for ligada.')
+      ?tt('recvNotConfigured','Os recebimentos ainda não estão ativos: cadastre sua chave Pix e avisamos quando liberar.')
       :acc&&acc.status==='active'
-        ?tt('recvActive','Subconta ativa na conta Woovi da Multi, na chave Pix {k}.',{k:acc.pix_key})
+        ?tt('recvActive','Chave Pix cadastrada: {k}.',{k:acc.pix_key})
         :acc&&acc.status==='error'
-          ?(acc.status_detail||tt('recvError','A subconta não foi criada ainda — salve a chave de novo para tentar.'))
-          :tt('recvPending','Cadastre sua chave Pix para criar sua subconta e gerar links de pagamento.');
+          ?(acc.status_detail||tt('recvError','Algo não deu certo — salve a chave de novo para tentar.'))
+          :tt('recvPending','Cadastre sua chave Pix para receber suas vendas e gerar links de pagamento.');
     $('recv-sales-rows').innerHTML=(d.sales&&d.sales.length)?d.sales.map(s=>
       '<tr><td><b>'+esc(s.product_title)+'</b>'+(s.group_number?'<br><span class="mut">'+esc(tt('recvGroup','grupo {n}',{n:s.group_number}))+'</span>':'')+'</td><td>'+brl(s.amount_cents)+'</td><td>'+brl(s.platform_fee_cents)+'</td><td><b>'+brl(s.seller_amount_cents)+'</b></td><td>'+fmtDate(s.sold_at)+'</td></tr>').join('')
-      :emptyRow(5,tt('recvNoSales','Nenhuma venda ainda'),tt('recvNoSalesText','Quando um cliente pagar um link de produto, a venda aparece aqui e o saldo entra na subconta.'));
+      :emptyRow(5,tt('recvNoSales','Nenhuma venda ainda'),tt('recvNoSalesText','Quando um cliente pagar um link de produto, a venda aparece aqui e o valor entra no seu saldo.'));
     const WSTATUS={requested:['b-blue',tt('recvWRequested','Solicitado')],fee_debited:['b-warn',tt('recvWFeeDebited','Taxa debitada, saque pendente')],sent:['b-ok',tt('recvWSent','Enviado')],failed:['b-err',tt('recvWFailed','Falhou')]};
     $('recv-withdraw-rows').innerHTML=(d.withdrawals&&d.withdrawals.length)?d.withdrawals.map(w=>
       '<tr><td>'+brl(w.amount_cents)+'</td><td>'+brl(w.fee_cents)+'</td><td><b>'+brl(w.net_cents)+'</b></td><td>'+badge(w.status,WSTATUS)+(w.detail?'<br><span class="err">'+esc(w.detail)+'</span>':'')+'</td><td>'+fmtDate(w.created_at)+'</td><td>'+(w.status==='fee_debited'?'<button class="act" type="button" data-recv-retry="'+w.id+'">'+esc(tt('recvRetry','Tentar de novo'))+'</button>':'')+'</td></tr>').join('')
-      :emptyRow(6,tt('recvNoWithdrawals','Nenhum saque ainda'),tt('recvNoWithdrawalsText','O saldo da subconta fica reservado até você sacar.'));
+      :emptyRow(6,tt('recvNoWithdrawals','Nenhum saque ainda'),tt('recvNoWithdrawalsText','Seu saldo fica guardado até você sacar.'));
     updateWithdrawPreview();
   }catch(e){msg('recv-msg',e.message,false);}
 }
@@ -1196,7 +1223,7 @@ document.addEventListener('click',async(ev)=>{
 
 // ---------- Dashboard: navegação por seções + visão geral ----------
 const SECTIONS=['visao-geral','whatsapp','ia','afiliados','anuncios','recebimentos','vendas'];
-const PAGE_HEAD={'visao-geral':['Visão geral','O resumo da sua operação de divulgação.'],'whatsapp':['WhatsApp','Conexões, grupos e a fila de postagens.'],'ia':['IA dos grupos','Posts, respostas e moderação com a sua IA.'],'afiliados':['Afiliados','Quem divulga por você, com grupo e comissão próprios.'],'anuncios':['Banco de anúncios','As ofertas prontas para os afiliados divulgarem.'],'recebimentos':['Recebimentos','Saldo da subconta, taxas e saque para sua chave Pix.'],'vendas':['Registrar venda','Lance a venda pelo número do grupo e a comissão entra no acumulado.']};
+const PAGE_HEAD={'visao-geral':['Visão geral','O resumo da sua operação de divulgação.'],'whatsapp':['WhatsApp','Conexões, grupos e a fila de postagens.'],'ia':['IA dos grupos','Posts, respostas e moderação com a sua IA.'],'afiliados':['Afiliados','Quem divulga por você, com grupo e comissão próprios.'],'anuncios':['Banco de anúncios','As ofertas prontas para os afiliados divulgarem.'],'recebimentos':['Recebimentos','Seu saldo, taxas e saque para sua chave Pix.'],'configuracoes':['Configurações','Conta, plano, IA, recebimentos e afiliados num lugar só.'],'vendas':['Registrar venda','Lance a venda pelo número do grupo e a comissão entra no acumulado.']};
 function showSection(id){
   if(!SECTIONS.includes(id)) id='visao-geral';
   SECTIONS.forEach(s=>{const el=$(s);if(el)el.hidden=s!==id;});
@@ -1214,9 +1241,28 @@ document.querySelectorAll('[data-nav]').forEach(a=>a.addEventListener('click',ev
 $('menu-btn').addEventListener('click',()=>{const open=$('sidebar').classList.toggle('open');$('backdrop').classList.toggle('show',open);});
 $('backdrop').addEventListener('click',()=>{$('sidebar').classList.remove('open');$('backdrop').classList.remove('show');});
 document.addEventListener('keydown',ev=>{if(ev.key==='Escape'){$('sidebar').classList.remove('open');$('backdrop').classList.remove('show');}});
+document.addEventListener('click',ev=>{const g=ev.target.closest('[data-goto]');if(g){ev.preventDefault();showSection(g.dataset.goto);}});
+const _js=$('journey-skip');if(_js)_js.addEventListener('click',()=>{sessionStorage.setItem('md_journey_skip','1');$('journey').hidden=true;});
 showSection((location.hash||'').slice(1)||'visao-geral');
 
-function renderOverview(){
+function renderJourney(){
+  const el=$('journey');if(!el)return;
+  if(sessionStorage.getItem('md_journey_skip')==='1'){el.hidden=true;return;}
+  const steps=[
+    {t:'Conecte seu WhatsApp',d:'Escaneie o QR Code com o número que vai divulgar.',done:!!(waConns&&waConns.some(c=>c.status==='connected')),go:'whatsapp',cta:'Conectar'},
+    {t:'Sincronize seus grupos',d:'Traga os grupos do número conectado para o painel.',done:!!(waGroups&&waGroups.length),go:'whatsapp',cta:'Sincronizar'},
+    {t:'Conecte a IA',d:'Claude já vem como padrão — cole sua chave ou use os créditos do plano.',done:aiConfigured||(creditsAvailable>0),go:'configuracoes',cta:'Configurar IA'},
+    {t:'Cadastre sua chave Pix',d:'É para ela que vão os saques das suas vendas.',done:!!(recvData&&recvData.account&&recvData.account.pix_key),go:'configuracoes',cta:'Cadastrar Pix'},
+    {t:'Crie seu primeiro anúncio',d:'De uma foto do produto, a IA monta o anúncio e o link de pagamento.',done:!!(adRows&&adRows.length),go:'anuncios',cta:'Criar anúncio'},
+  ];
+  const doneCount=steps.filter(x=>x.done).length;
+  if(doneCount===steps.length){el.hidden=true;return;}
+  el.hidden=false;
+  $('journey-fill').style.width=Math.round(doneCount/steps.length*100)+'%';
+  $('journey-count').textContent=doneCount+' de '+steps.length+' passos concluídos';
+  $('journey-steps').innerHTML=steps.map((x,i)=>'<li class="'+(x.done?'done':'')+'"><span class="j-num">'+(x.done?'✓':(i+1))+'</span><span class="j-txt"><b>'+x.t+'</b><span>'+x.d+'</span></span>'+(x.done?'':'<button class="btn" type="button" data-goto="'+x.go+'">'+x.cta+'</button>')+'</li>').join('');
+}
+function renderOverview(){renderJourney();
   const set=(id,v)=>{const el=$(id);if(el)el.textContent=v;};
   set('kpi-plan',planName);
   set('kpi-groups',waGroups?waGroups.length:'—');
@@ -1289,7 +1335,7 @@ document.addEventListener('click',async(ev)=>{
 async function loadCredits(){
   try{
     const d=await api('/api/ai/credits');
-    $('credits-available').textContent=d.available;
+    creditsAvailable=d.available;$('credits-available').textContent=d.available;renderJourney();
     $('credits-included').textContent=d.included_balance;
     $('credits-purchased').textContent=d.purchased_balance;
     $('credits-reserved').textContent=d.reserved;
