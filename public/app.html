@@ -323,12 +323,14 @@ td .mut{font-size:13px}
   <p class="sub" id="ai-conn-status">Carregando...</p>
   <form id="ai-conn-form">
   <div class="frow">
-  <div><label for="ai-provider">Provedor</label><input id="ai-provider" value="openai-compatible"></div>
-  <div><label for="ai-model">Modelo</label><input id="ai-model" value="gpt-4o-mini"></div>
-  <div><label for="ai-base">Base URL</label><input id="ai-base" type="url" value="https://api.openai.com/v1"></div>
-  <div><label for="ai-key">Chave de API (fica cifrada, nunca é mostrada)</label><input id="ai-key" type="password" autocomplete="off" placeholder="Cole a chave do seu provedor"></div>
-  <div><label for="ai-vision-model" data-p18n="aiVisionModel">Modelo de visão (foto → anúncio; vazio = modelo acima)</label><input id="ai-vision-model" placeholder="Ex.: gpt-4o-mini"></div>
-  <div><label for="ai-video-provider" data-p18n="aiVideoProvider">Provedor de vídeo (foto → vídeo)</label><select id="ai-video-provider"><option value="">Nenhum</option><option value="gemini-omni">Gemini Omni</option><option value="gemini-veo">Gemini Veo</option><option value="openai-compatible">Compatível (OpenAI)</option></select></div>
+  <div><label for="ai-provider" data-p18n="aiProvider">Provedor de IA (texto e visão)</label><select id="ai-provider"><option value="anthropic" data-p18n="aiProviderAnthropic" selected>Claude (Anthropic) — padrão</option><option value="gemini" data-p18n="aiProviderGemini">Gemini (Google)</option><option value="openai-compatible" data-p18n="aiProviderOpenAi">OpenAI / compatível</option></select></div>
+  <div><label for="ai-model" data-p18n="aiModel">Modelo</label><input id="ai-model" value="claude-sonnet-5-5"></div>
+  <div><label for="ai-base" data-p18n="aiBaseUrl">Base URL</label><input id="ai-base" type="url" value="https://api.anthropic.com/v1"></div>
+  <div><label for="ai-key" data-p18n="aiApiKey">Chave de API (fica cifrada, nunca é mostrada)</label><input id="ai-key" type="password" autocomplete="off" placeholder="Cole a chave da Anthropic"></div>
+  <p class="sub" id="ai-provider-help" style="grid-column:1/-1;margin:0">Claude usa a Messages API da Anthropic para posts, respostas, moderação e análise de foto. Cole uma chave da Anthropic; o modelo padrão é claude-sonnet-5-5.</p>
+  <div><label for="ai-vision-model" data-p18n="aiVisionModel">Modelo de visão (foto → anúncio; vazio = modelo acima)</label><input id="ai-vision-model" placeholder="Ex.: claude-sonnet-5-5"></div>
+  <p class="sub" data-p18n="aiVideoClaudeNote" style="grid-column:1/-1;margin:0">Claude não gera vídeo. Para foto → vídeo, conecte separadamente um provedor Gemini/Veo ou compatível abaixo; a chave do Claude não é usada no vídeo.</p>
+  <div><label for="ai-video-provider" data-p18n="aiVideoProvider">Provedor de vídeo (foto → vídeo)</label><select id="ai-video-provider"><option value="" data-p18n="aiVideoNone">Nenhum</option><option value="gemini-omni">Gemini Omni</option><option value="gemini-veo">Gemini Veo</option><option value="openai-compatible">Compatível (OpenAI)</option></select></div>
   <div><label for="ai-video-model" data-p18n="aiVideoModel">Modelo de vídeo</label><input id="ai-video-model" placeholder="Ex.: veo-3.1-fast-generate-preview"></div>
   <div><label for="ai-video-base" data-p18n="aiVideoBase">Base URL do vídeo (opcional)</label><input id="ai-video-base" type="url" placeholder="https://generativelanguage.googleapis.com/v1beta"></div>
   <div><label for="ai-video-key" data-p18n="aiVideoKey">Chave de vídeo (cifrada; vazio = usa a chave de IA)</label><input id="ai-video-key" type="password" autocomplete="off" placeholder="Cole a chave do provedor de vídeo"></div>
@@ -796,6 +798,31 @@ $('logout').addEventListener('click',async()=>{
 
 // ---------- IA dos grupos ----------
 let aiGroups=[],aiDrafts=[];
+const AI_PROVIDER_UI={
+  anthropic:{model:'claude-sonnet-5-5',base:'https://api.anthropic.com/v1',key:'Cole a chave da Anthropic',keyKey:'aiKeyPlaceholderAnthropic',vision:'Ex.: claude-sonnet-5-5',helpKey:'aiProviderHelpAnthropic',help:'Claude usa a Messages API da Anthropic para posts, respostas, moderação e análise de foto. Cole uma chave da Anthropic; o modelo padrão é claude-sonnet-5-5.'},
+  gemini:{model:'gemini-2.5-flash',base:'https://generativelanguage.googleapis.com/v1beta/openai',key:'Cole a chave do Gemini',keyKey:'aiKeyPlaceholderGemini',vision:'Ex.: gemini-2.5-flash',helpKey:'aiProviderHelpGemini',help:'Gemini usa o endpoint compatível com OpenAI do Google para texto e visão.'},
+  'openai-compatible':{model:'gpt-4o-mini',base:'https://api.openai.com/v1',key:'Cole a chave do provedor compatível',keyKey:'aiKeyPlaceholderOpenAi',vision:'Ex.: gpt-4o-mini',helpKey:'aiProviderHelpOpenAi',help:'Use OpenAI ou outro provedor compatível com chat/completions.'}
+};
+function normalizeAiProviderUi(provider){
+  const raw=String(provider||'').trim().toLowerCase();
+  if(!raw||raw==='anthropic'||raw==='claude')return 'anthropic';
+  if(raw==='gemini'||raw==='google'||raw==='google-gemini')return 'gemini';
+  return 'openai-compatible';
+}
+function adjustAiProviderFields(forceDefaults){
+  const provider=normalizeAiProviderUi($('ai-provider').value);
+  $('ai-provider').value=provider;
+  const d=AI_PROVIDER_UI[provider];
+  const knownModels=Object.values(AI_PROVIDER_UI).map(x=>x.model);
+  const knownBases=Object.values(AI_PROVIDER_UI).map(x=>x.base);
+  if(forceDefaults||!$('ai-model').value.trim()||knownModels.includes($('ai-model').value.trim()))$('ai-model').value=d.model;
+  if(forceDefaults||!$('ai-base').value.trim()||knownBases.includes($('ai-base').value.trim().replace(/\/$/,'')))$('ai-base').value=d.base;
+  if($('ai-vision-model').value.trim()&&knownModels.includes($('ai-vision-model').value.trim())&&$('ai-vision-model').value.trim()!==d.model)$('ai-vision-model').value='';
+  $('ai-key').placeholder=tt(d.keyKey,d.key);
+  $('ai-vision-model').placeholder=d.vision;
+  $('ai-provider-help').textContent=tt(d.helpKey,d.help);
+}
+$('ai-provider').addEventListener('change',()=>adjustAiProviderFields(false));
 async function loadAi(){
   try{
     const d=await api('/api/ai/groups');
@@ -808,10 +835,11 @@ async function loadAi(){
       : tt('aiNotConfigured','Nenhuma IA conectada: posts usam o modelo local (não é IA) e respostas automáticas ficam desligadas.');
     try{
       const c=await api('/api/ai/connection');
-      if(c.provider)$('ai-provider').value=c.provider;
+      $('ai-provider').value=normalizeAiProviderUi(c.provider);
       if(c.model)$('ai-model').value=c.model;
       if(c.base_url)$('ai-base').value=c.base_url;
       $('ai-vision-model').value=c.vision_model||'';
+      adjustAiProviderFields(false);
       $('ai-video-provider').value=c.video_provider||'';
       $('ai-video-model').value=c.video_model||'';
       $('ai-video-base').value=c.video_base_url||'';

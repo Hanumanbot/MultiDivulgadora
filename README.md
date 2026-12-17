@@ -304,8 +304,15 @@ grupo a grupo pelo lojista (`ai_posts_enabled`, `ai_replies_enabled`,
 `ai_moderation_enabled` em `whatsapp_groups`; migração
 `db/migrate-ai-groups.sql`, também garantida em runtime).
 
-- **BYOK**: usa a conexão de IA do cliente (`/api/ai/connection`, chave
-  AES-256-GCM, nunca devolvida). Sem IA conectada, posts usam o modelo
+- **BYOK — Claude é o padrão**: o seletor da conexão de IA
+  (`/api/ai/connection`, chave AES-256-GCM, nunca devolvida) vem em
+  **Claude (Anthropic)**, modelo `claude-sonnet-5-5`, base
+  `https://api.anthropic.com/v1`. O backend chama a Messages API
+  (`POST /v1/messages`, headers `x-api-key` e `anthropic-version`,
+  `system` separado e `max_tokens`), inclusive visão com imagem em
+  base64 para foto → anúncio. **Gemini** e **OpenAI/compatível**
+  continuam como opções pelo formato `chat/completions`, para quem já
+  usa. Sem IA conectada, posts usam o modelo
   local declarado (`fallback:true`) e **nenhuma resposta automática é
   enviada** — nada de resposta falsa. Respostas e posts consomem o
   provedor do cliente (custo por uso dele).
@@ -359,7 +366,9 @@ O custo de cada análise/vídeo cai na chave do cliente, e a tela avisa isso.
   `sharp` (nova dependência em `package.json`; o `Dockerfile` já roda
   `npm install`, sem passo novo — confirmar o build Alpine/musl no primeiro
   deploy, pois é binário nativo com prebuild).
-- **Vídeo**: o cliente escolhe imagem, vídeo ou os dois. Vídeo é BYOK
+- **Vídeo**: o cliente escolhe imagem, vídeo ou os dois. **Claude não
+  gera vídeo** — a tela avisa e a chave do Claude não é usada como chave
+  de vídeo. Vídeo é BYOK
   assíncrono (status gerando/pronto/erro, player, download): provedor
   configurável na conexão de IA — `gemini-omni`, `gemini-veo` (API Gemini,
   `predictLongRunning`) ou `openai-compatible` (`POST {base}/videos` +
@@ -497,11 +506,18 @@ sucesso** — falha libera a reserva sem debitar. Vale para a análise de
 foto (imagem, 5) e para o vídeo da plataforma (lite/fast conforme
 `quality`); o criativo com máscara é local e não consome crédito. **BYOK
 não debita**: com a IA do cliente conectada, a geração usa a chave dele;
-sem BYOK (ou com `funding:'credits'`), usa a IA da plataforma. A chave da
-plataforma é só por env (`GEMINI_API_KEY` e modelos `GEMINI_*` no
-`.env.example`, repassadas no `docker-compose.yml`) — sem ela, os créditos
-aparecem no painel mas a geração por créditos responde erro honesto e o
-BYOK segue funcionando.
+sem BYOK (ou com `funding:'credits'`), usa a IA da plataforma. Para
+texto/visão, o padrão é **Claude**: `PLATFORM_AI_PROVIDER=anthropic`,
+`PLATFORM_AI_API_KEY`, `PLATFORM_AI_MODEL` (padrão
+`claude-sonnet-5-5`), `PLATFORM_AI_VISION_MODEL` e
+`PLATFORM_AI_BASE_URL` (também aceita `ANTHROPIC_API_KEY`/
+`ANTHROPIC_MODEL`/`ANTHROPIC_VISION_MODEL`/`ANTHROPIC_BASE_URL`).
+Compatibilidade: quem já configurou `GEMINI_API_KEY`/`GEMINI_*` continua
+funcionando como plataforma Gemini, sem trocar nada. Vídeo por créditos
+segue exigindo `GEMINI_API_KEY` (Gemini/Veo), porque Claude não gera
+vídeo. Variáveis no `.env.example`, repassadas no `docker-compose.yml` —
+sem chave, os créditos aparecem no painel mas a geração por créditos
+responde erro honesto e o BYOK segue funcionando.
 
 ### Recuperação de senha e login Google
 
@@ -522,8 +538,9 @@ sem credenciais, o login por formulário funciona normalmente.
   e-mail. Sem ele, convite funciona pelo link compartilhado manualmente.
 - **Google** (`GOOGLE_CLIENT_ID/SECRET` + redirect autorizado no Google
   Cloud): botão de login com Google.
-- **Gemini da plataforma** (`GEMINI_API_KEY` + confirmar modelos
-  `GEMINI_MODEL`/`GEMINI_VIDEO_MODEL_LITE/FAST` disponíveis na conta):
-  geração por créditos. Sem ela, só BYOK.
+- **IA da plataforma** (`PLATFORM_AI_API_KEY` do Claude, ou
+  `ANTHROPIC_API_KEY`; confirmar o modelo na conta): texto/visão por
+  créditos. `GEMINI_API_KEY` continua aceita para texto/visão e é a
+  chave do vídeo por créditos (Veo). Sem chave da plataforma, só BYOK.
 - **Woovi produção com split habilitado**: taxa de entrada e compra de
   pacotes via Pix; Stripe para pacotes no cartão.

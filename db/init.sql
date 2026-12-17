@@ -131,9 +131,9 @@ CREATE INDEX IF NOT EXISTS idx_queue_due ON queue_items(status, scheduled_at, pr
 CREATE TABLE IF NOT EXISTS ai_connections (
   id SERIAL PRIMARY KEY,
   tenant_id INTEGER REFERENCES tenants(id) ON DELETE CASCADE UNIQUE,
-  provider TEXT NOT NULL DEFAULT 'openai-compatible',
-  model TEXT NOT NULL DEFAULT 'gpt-4o-mini',
-  base_url TEXT NOT NULL DEFAULT 'https://api.openai.com/v1',
+  provider TEXT NOT NULL DEFAULT 'anthropic',
+  model TEXT NOT NULL DEFAULT 'claude-sonnet-5-5',
+  base_url TEXT NOT NULL DEFAULT 'https://api.anthropic.com/v1',
   api_key_encrypted TEXT,
   api_key_iv TEXT,
   api_key_tag TEXT,

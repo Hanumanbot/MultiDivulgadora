@@ -53,8 +53,14 @@ const OPENPIX_WEBHOOK_PUBLIC_KEY = process.env.OPENPIX_WEBHOOK_PUBLIC_KEY || '';
 const OPENPIX_WEBHOOK_SECRET = process.env.OPENPIX_WEBHOOK_SECRET || '';
 const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || '').replace(/\/$/, '');
 // IA da plataforma (créditos por plano): chave SÓ por env, nunca no código.
-// Sem GEMINI_API_KEY, geração por créditos responde erro honesto e o BYOK
-// do cliente continua funcionando.
+// Claude/Anthropic é o padrão para texto e visão. Variáveis genéricas:
+// PLATFORM_AI_PROVIDER (anthropic|gemini|openai-compatible),
+// PLATFORM_AI_API_KEY, PLATFORM_AI_MODEL, PLATFORM_AI_VISION_MODEL e
+// PLATFORM_AI_BASE_URL. ANTHROPIC_API_KEY/ANTHROPIC_MODEL também funcionam.
+// Compatibilidade: quem já configurou GEMINI_API_KEY/GEMINI_* continua igual
+// (inclusive vídeo); Claude não gera vídeo, então vídeo por créditos segue
+// exigindo a chave Gemini/Veo da plataforma.
+const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY || '';
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
 const GEMINI_BASE_URL = (process.env.GEMINI_BASE_URL
   || 'https://generativelanguage.googleapis.com/v1beta/openai').replace(/\/$/, '');
@@ -64,6 +70,30 @@ const GEMINI_VIDEO_BASE_URL = (process.env.GEMINI_VIDEO_BASE_URL
   || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/$/, '');
 const GEMINI_VIDEO_MODEL_LITE = process.env.GEMINI_VIDEO_MODEL_LITE || 'veo-3.1-lite-generate-preview';
 const GEMINI_VIDEO_MODEL_FAST = process.env.GEMINI_VIDEO_MODEL_FAST || 'veo-3.1-fast-generate-preview';
+const PLATFORM_AI_PROVIDER_RAW = String(process.env.PLATFORM_AI_PROVIDER || '').trim().toLowerCase();
+const PLATFORM_AI_PROVIDER = ['anthropic', 'claude'].includes(PLATFORM_AI_PROVIDER_RAW) ? 'anthropic'
+  : PLATFORM_AI_PROVIDER_RAW === 'gemini' ? 'gemini'
+  : ['openai', 'openai-compatible'].includes(PLATFORM_AI_PROVIDER_RAW) ? 'openai-compatible'
+  : (ANTHROPIC_API_KEY || process.env.PLATFORM_AI_API_KEY) ? 'anthropic'
+  : GEMINI_API_KEY ? 'gemini' : 'anthropic';
+const PLATFORM_AI_API_KEY = process.env.PLATFORM_AI_API_KEY
+  || (PLATFORM_AI_PROVIDER === 'anthropic' ? ANTHROPIC_API_KEY
+    : PLATFORM_AI_PROVIDER === 'gemini' ? GEMINI_API_KEY : '');
+const PLATFORM_AI_MODEL = process.env.PLATFORM_AI_MODEL
+  || (PLATFORM_AI_PROVIDER === 'anthropic' ? (process.env.ANTHROPIC_MODEL || 'claude-sonnet-5-5')
+    : PLATFORM_AI_PROVIDER === 'gemini' ? GEMINI_MODEL : 'gpt-4o-mini');
+const PLATFORM_AI_VISION_MODEL = process.env.PLATFORM_AI_VISION_MODEL
+  || (PLATFORM_AI_PROVIDER === 'anthropic' ? (process.env.ANTHROPIC_VISION_MODEL || PLATFORM_AI_MODEL)
+    : PLATFORM_AI_PROVIDER === 'gemini' ? GEMINI_VISION_MODEL : PLATFORM_AI_MODEL);
+const PLATFORM_AI_BASE_URL = (process.env.PLATFORM_AI_BASE_URL
+  || (PLATFORM_AI_PROVIDER === 'anthropic' ? (process.env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com/v1')
+    : PLATFORM_AI_PROVIDER === 'gemini' ? GEMINI_BASE_URL : 'https://api.openai.com/v1')).replace(/\/$/, '');
+function platformAiConfigured() { return !!PLATFORM_AI_API_KEY; }
+function platformVideoConfigured() { return !!GEMINI_API_KEY; }
+function platformAiLabel() {
+  return PLATFORM_AI_PROVIDER === 'anthropic' ? 'Claude (Anthropic)'
+    : PLATFORM_AI_PROVIDER === 'gemini' ? 'Gemini' : 'OpenAI-compatível';
+}
 // E-mail transacional (recuperação de senha e convite de afiliado).
 // Sem SMTP configurado, nenhum e-mail é fingido: a rota responde erro
 // honesto e o seam fica pronto para quando as variáveis entrarem no .env.
@@ -930,39 +960,197 @@ async function checkPlanLimit(session, kind) {
   return null;
 }
 
-// ---------- IA: chamada ao provedor do cliente (BYOK, OpenAI-compatible) ----------
-// Chama {base_url}/chat/completions. Nunca loga a chave. Timeout 30s.
+// ---------- IA: chamada ao provedor do cliente (BYOK) ----------
+// Claude/Anthropic é o padrão (Messages API). Gemini e OpenAI-compatível
+// continuam como opções pelo formato chat/completions. A chave nunca é
+// logada nem incluída nas mensagens de erro.
+const AI_PROVIDER_DEFAULTS = {
+  anthropic: { provider: 'anthropic', model: 'claude-sonnet-5-5', base_url: 'https://api.anthropic.com/v1', label: 'Claude (Anthropic)' },
+  gemini: { provider: 'gemini', model: 'gemini-2.5-flash', base_url: 'https://generativelanguage.googleapis.com/v1beta/openai', label: 'Gemini' },
+  'openai-compatible': { provider: 'openai-compatible', model: 'gpt-4o-mini', base_url: 'https://api.openai.com/v1', label: 'OpenAI-compatível' },
+};
+function normalizeAiProvider(provider) {
+  const raw = String(provider || '').trim().toLowerCase();
+  if (!raw || raw === 'anthropic' || raw === 'claude') return 'anthropic';
+  if (raw === 'gemini' || raw === 'google' || raw === 'google-gemini') return 'gemini';
+  return 'openai-compatible'; // openai e provedores legados/customizados
+}
+function aiProviderDefaults(provider) {
+  return AI_PROVIDER_DEFAULTS[normalizeAiProvider(provider)];
+}
+function normalizeAiConnection(conn) {
+  const c = Object.assign({}, conn || {});
+  const provider = normalizeAiProvider(c.provider);
+  const defaults = AI_PROVIDER_DEFAULTS[provider];
+  const model = String(c.model || '').trim();
+  const baseUrl = String(c.base_url || '').trim().replace(/\/$/, '');
+  const knownModels = Object.values(AI_PROVIDER_DEFAULTS).map((d) => d.model);
+  const knownBases = Object.values(AI_PROVIDER_DEFAULTS).map((d) => d.base_url);
+  c.provider = provider;
+  // Registros antigos podem ter modelo/base padrão de outro provedor (ex.:
+  // provedor trocado sem ajustar os campos). Nesse caso usa o padrão do
+  // provedor escolhido; modelo/base customizados são preservados.
+  c.model = !model || (model !== defaults.model && knownModels.includes(model)) ? defaults.model : model;
+  c.base_url = !baseUrl || (baseUrl !== defaults.base_url && knownBases.includes(baseUrl)) ? defaults.base_url : baseUrl;
+  if (c.vision_model && knownModels.includes(String(c.vision_model).trim())
+      && String(c.vision_model).trim() !== defaults.model) c.vision_model = null;
+  return c;
+}
+function aiProviderLabel(provider) {
+  return aiProviderDefaults(provider).label;
+}
+function sanitizeProviderDetail(detail, apiKey) {
+  let out = String(detail || '');
+  if (apiKey) out = out.split(String(apiKey)).join('[chave ocultada]');
+  return out.replace(/\s+/g, ' ').trim().slice(0, 240);
+}
+function aiProviderHttpError(provider, status, data, rawText, apiKey, model) {
+  const label = aiProviderLabel(provider);
+  const errObj = data && typeof data === 'object' ? data.error : null;
+  const detailRaw = (errObj && typeof errObj === 'object' && (errObj.message || errObj.type || errObj.code))
+    || (typeof errObj === 'string' ? errObj : '')
+    || (data && data.message) || rawText || '';
+  const detail = sanitizeProviderDetail(detailRaw, apiKey);
+  const haystack = (detail + ' ' + JSON.stringify(errObj || {})).toLowerCase();
+  let friendly;
+  if (status === 401 || status === 403 || /invalid.*(api )?key|authentication|unauthorized|permission/.test(haystack)) {
+    friendly = 'chave de API inválida ou sem permissão para este provedor';
+  } else if (status === 404 || /model.*(not found|does not exist|invalid|unknown)|not_found.*model/.test(haystack)) {
+    friendly = 'modelo "' + model + '" não encontrado ou indisponível nesta conta';
+  } else if (status === 429) {
+    friendly = 'limite de uso/cota do provedor atingido';
+  } else if (status === 400) {
+    friendly = 'requisição recusada pelo provedor (confira modelo e formato)';
+  } else {
+    friendly = 'falha no provedor';
+  }
+  const err = new Error(label + ': ' + friendly + ' (HTTP ' + status + ')'
+    + (detail ? ' — ' + detail : ''));
+  err.provider = normalizeAiProvider(provider);
+  err.status = status;
+  err.code = status === 401 || status === 403 ? 'ai_invalid_key'
+    : status === 404 ? 'ai_model_not_found' : 'ai_provider_error';
+  return err;
+}
+function anthropicUserContent(userText, userContent) {
+  if (userContent === undefined) return String(userText || '');
+  if (typeof userContent === 'string') return userContent;
+  if (!Array.isArray(userContent)) return String(userText || '');
+  return userContent.map((part) => {
+    if (!part || typeof part !== 'object') return { type: 'text', text: String(part || '') };
+    if (part.type === 'text') return { type: 'text', text: String(part.text || '') };
+    if (part.type === 'image' && part.source) return part; // já no formato Anthropic
+    const imageUrl = part.type === 'image_url'
+      ? (typeof part.image_url === 'string' ? part.image_url : part.image_url && part.image_url.url)
+      : part.url;
+    if (imageUrl) {
+      const dataUri = String(imageUrl).match(/^data:([^;,]+);base64,(.+)$/s);
+      if (dataUri) {
+        return { type: 'image', source: { type: 'base64', media_type: dataUri[1], data: dataUri[2] } };
+      }
+      return { type: 'image', source: { type: 'url', url: String(imageUrl) } };
+    }
+    return { type: 'text', text: String(part.text || '') };
+  }).filter((part) => part.type !== 'text' || part.text);
+}
+function aiEndpoint(conn) {
+  const c = normalizeAiConnection(conn);
+  const base = String(c.base_url || '').replace(/\/$/, '');
+  let pathName;
+  if (c.provider === 'anthropic') {
+    pathName = base.endsWith('/messages') ? '' : base.endsWith('/v1') ? '/messages' : '/v1/messages';
+  } else {
+    pathName = base.endsWith('/chat/completions') ? '' : '/chat/completions';
+  }
+  return new URL(base + pathName);
+}
 function callAiProvider(conn, apiKey, systemPrompt, userText, timeoutMs, options) {
   return new Promise((resolve, reject) => {
-    let u;
-    try { u = new URL(String(conn.base_url || 'https://api.openai.com/v1').replace(/\/$/, '') + '/chat/completions'); }
-    catch (e) { return reject(new Error('base_url da conexão de IA inválida')); }
-    const lib = u.protocol === 'http:' ? http : https;
+    const c = normalizeAiConnection(conn);
     const opts = options || {};
-    const payload = JSON.stringify({
-      model: opts.model || conn.model,
-      messages: [{ role: 'system', content: systemPrompt },
-        { role: 'user', content: opts.userContent !== undefined ? opts.userContent : userText }],
-      temperature: opts.temperature === undefined ? 0.7 : opts.temperature,
-    });
+    const model = String(opts.model || c.model || aiProviderDefaults(c.provider).model);
+    let u;
+    try { u = aiEndpoint(c); }
+    catch (e) { return reject(new Error(aiProviderLabel(c.provider) + ': base_url da conexão de IA inválida')); }
+    const lib = u.protocol === 'http:' ? http : https;
+    let payloadObj;
+    let headers;
+    if (c.provider === 'anthropic') {
+      // Messages API: system separado, max_tokens obrigatório e sem
+      // temperature (modelos atuais recusam parâmetros de amostragem).
+      payloadObj = {
+        model,
+        max_tokens: Math.max(1, Number(opts.maxTokens || opts.max_tokens || 2048) || 2048),
+        system: String(systemPrompt || ''),
+        messages: [{ role: 'user', content: anthropicUserContent(userText, opts.userContent) }],
+      };
+      headers = {
+        'Content-Type': 'application/json',
+        'x-api-key': apiKey,
+        'anthropic-version': process.env.ANTHROPIC_VERSION || '2026-10-21',
+      };
+    } else {
+      payloadObj = {
+        model,
+        messages: [{ role: 'system', content: systemPrompt },
+          { role: 'user', content: opts.userContent !== undefined ? opts.userContent : userText }],
+        temperature: opts.temperature === undefined ? 0.7 : opts.temperature,
+      };
+      if (opts.maxTokens || opts.max_tokens) payloadObj.max_tokens = Number(opts.maxTokens || opts.max_tokens);
+      headers = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + apiKey };
+    }
+    const payload = JSON.stringify(payloadObj);
+    headers['Content-Length'] = Buffer.byteLength(payload);
     const req = lib.request(u, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + apiKey, 'Content-Length': Buffer.byteLength(payload) },
-      timeout: timeoutMs || 30000,
+      method: 'POST', headers, timeout: timeoutMs || 30000,
     }, (res) => {
       const chunks = [];
-      res.on('data', (c) => chunks.push(c));
+      res.on('data', (chunk) => chunks.push(chunk));
       res.on('end', () => {
+        const rawText = Buffer.concat(chunks).toString('utf8');
         let data;
-        try { data = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch (e) { return reject(new Error('Resposta inválida do provedor de IA')); }
-        if (res.statusCode >= 400) return reject(new Error('Provedor de IA retornou HTTP ' + res.statusCode));
-        const text = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
-        if (!text) return reject(new Error('Provedor de IA não retornou texto'));
+        try { data = JSON.parse(rawText); }
+        catch (e) {
+          if (res.statusCode >= 400) {
+            return reject(aiProviderHttpError(c.provider, res.statusCode, null, rawText, apiKey, model));
+          }
+          return reject(new Error(aiProviderLabel(c.provider) + ': resposta inválida do provedor de IA'));
+        }
+        if (res.statusCode >= 400) {
+          return reject(aiProviderHttpError(c.provider, res.statusCode, data, rawText, apiKey, model));
+        }
+        let text = '';
+        if (c.provider === 'anthropic') {
+          if (data.stop_reason === 'refusal') {
+            return reject(new Error('Claude (Anthropic): a solicitação foi recusada pelo modelo'));
+          }
+          text = Array.isArray(data.content)
+            ? data.content.filter((b) => b && b.type === 'text').map((b) => b.text || '').join('\n')
+            : '';
+          if (!text && data.stop_reason === 'max_tokens') {
+            return reject(new Error('Claude (Anthropic): resposta cortada por max_tokens antes de gerar texto'));
+          }
+        } else {
+          const content = data && data.choices && data.choices[0]
+            && data.choices[0].message && data.choices[0].message.content;
+          text = Array.isArray(content)
+            ? content.filter((b) => b && (b.type === 'text' || b.text)).map((b) => b.text || '').join('\n')
+            : content;
+        }
+        if (!text || !String(text).trim()) {
+          return reject(new Error(aiProviderLabel(c.provider) + ': provedor de IA não retornou texto'));
+        }
         resolve(String(text).trim());
       });
     });
-    req.on('timeout', () => { req.destroy(new Error('Tempo esgotado ao chamar o provedor de IA')); });
-    req.on('error', reject);
+    req.on('timeout', () => {
+      req.destroy(new Error(aiProviderLabel(c.provider) + ': tempo esgotado ao chamar o provedor de IA'));
+    });
+    req.on('error', (e) => {
+      if (e && /tempo esgotado/i.test(e.message || '')) return reject(e);
+      reject(new Error(aiProviderLabel(c.provider) + ': falha de conexão com o provedor de IA'
+        + (e && e.code ? ' (' + e.code + ')' : '')));
+    });
     req.write(payload);
     req.end();
   });
@@ -1205,8 +1393,12 @@ function videoConfig(conn) {
   if (!conn || !conn.video_provider) return null;
   const provider = String(conn.video_provider).trim();
   if (!VIDEO_PROVIDERS.includes(provider)) return null;
+  const mainProvider = normalizeAiProvider(conn.provider);
+  const mainKeyMatchesVideo = provider.startsWith('gemini')
+    ? mainProvider === 'gemini' : mainProvider === 'openai-compatible';
   const apiKey = decryptOrNull(conn.video_api_key_encrypted, conn.video_api_key_iv, conn.video_api_key_tag)
-    || decryptOrNull(conn.api_key_encrypted, conn.api_key_iv, conn.api_key_tag);
+    || (mainKeyMatchesVideo
+      ? decryptOrNull(conn.api_key_encrypted, conn.api_key_iv, conn.api_key_tag) : null);
   if (!apiKey) return null;
   const isGemini = provider.startsWith('gemini');
   return {
@@ -1319,7 +1511,7 @@ async function runVideoJob(mediaId) {
         ? platformVideoConfig(media.credit_cost >= AI_CREDIT_COSTS.video_fast ? 'fast' : 'lite')
         : videoConfig(conn);
       if (!cfg) throw new Error(media.funding === 'credits'
-        ? 'IA da plataforma não configurada (GEMINI_API_KEY) — nenhum crédito foi debitado.'
+        ? 'Vídeo por créditos não configurado: Claude não gera vídeo e a chave Gemini/Veo da plataforma (GEMINI_API_KEY) não está ligada — nenhum crédito foi debitado.'
         : 'Provedor de vídeo desconectado durante a geração — reconecte e gere novamente');
       let jobId = media.provider_job_id;
       if (!jobId) {
@@ -1384,14 +1576,14 @@ async function startVideoGeneration({ tenantId, plan, ad, productId, prompt, dur
     cost = AI_CREDIT_COSTS[kind];
     cfg = platformVideoConfig(quality === 'fast' ? 'fast' : 'lite');
     if (!cfg) {
-      const err = new Error('IA da plataforma não configurada (GEMINI_API_KEY) e nenhum provedor de vídeo BYOK conectado — nenhum crédito foi debitado. Conecte sua chave de vídeo na seção IA dos grupos ou aguarde a plataforma ligar a chave.');
+      const err = new Error('Vídeo por créditos não configurado: Claude não gera vídeo, a chave Gemini/Veo da plataforma (GEMINI_API_KEY) não está ligada e nenhum provedor de vídeo BYOK está conectado — nenhum crédito foi debitado. Conecte sua chave de vídeo na seção IA dos grupos.');
       err.code = 'platform_ai_not_configured';
       throw err;
     }
     reservation = await reserveAiCredits(tenantId, plan || await tenantPlanId(tenantId),
       kind, 'video:' + tenantId + ':' + crypto.randomUUID());
   } else if (!cfg) {
-    const err = new Error('Nenhum provedor de vídeo conectado: conecte sua chave de vídeo (Gemini/Veo ou compatível) na seção IA dos grupos, em "Sua IA (BYOK)", ou gere com créditos da plataforma. A imagem com máscara funciona sem isso.');
+    const err = new Error('Nenhum provedor de vídeo conectado: Claude não gera vídeo; conecte uma chave de vídeo Gemini/Veo ou compatível na seção IA dos grupos, em "Sua IA (BYOK)", ou gere com créditos se o vídeo da plataforma estiver ligado. A imagem com máscara funciona sem isso.');
     err.code = 'video_not_connected';
     throw err;
   }
@@ -2011,7 +2203,9 @@ async function aiCreditsStatus(tenantId, plan) {
       included_monthly: AI_INCLUDED_CREDITS[plan],
       costs: AI_CREDIT_COSTS,
       packs: Object.values(AI_CREDIT_PACKS),
-      platform_ai_configured: !!GEMINI_API_KEY,
+      platform_ai_configured: platformAiConfigured(),
+      platform_ai_provider: PLATFORM_AI_PROVIDER,
+      platform_video_configured: platformVideoConfigured(),
       byok_no_debit: true,
     }, bal);
   } catch (e) {
@@ -2022,8 +2216,11 @@ async function aiCreditsStatus(tenantId, plan) {
 async function reserveAiCredits(tenantId, plan, kind, reference) {
   const cost = AI_CREDIT_COSTS[kind];
   if (!cost) throw new Error('Tipo de geração inválido para créditos');
-  if (!GEMINI_API_KEY) {
-    const err = new Error('IA da plataforma não configurada (GEMINI_API_KEY) — nenhum crédito foi debitado. Conecte sua própria IA (BYOK) ou aguarde a plataforma ligar a chave.');
+  const isVideo = kind === 'video_lite' || kind === 'video_fast';
+  if (isVideo ? !platformVideoConfigured() : !platformAiConfigured()) {
+    const err = new Error(isVideo
+      ? 'Vídeo por créditos não configurado: Claude não gera vídeo e a chave Gemini/Veo da plataforma (GEMINI_API_KEY) não está ligada — nenhum crédito foi debitado.'
+      : 'IA da plataforma não configurada (' + platformAiLabel() + '; defina PLATFORM_AI_API_KEY/ANTHROPIC_API_KEY ou GEMINI_API_KEY) — nenhum crédito foi debitado. Conecte sua própria IA (BYOK) ou aguarde a plataforma ligar a chave.');
     err.code = 'platform_ai_not_configured';
     throw err;
   }
@@ -2154,13 +2351,13 @@ async function creditAiPurchase(purchase) {
   } finally { client.release(); }
 }
 function platformAiConn() {
-  if (!GEMINI_API_KEY) return null;
+  if (!platformAiConfigured()) return null;
   return {
     conn: {
-      provider: 'gemini', model: GEMINI_MODEL, vision_model: GEMINI_VISION_MODEL,
-      base_url: GEMINI_BASE_URL,
+      provider: PLATFORM_AI_PROVIDER, model: PLATFORM_AI_MODEL,
+      vision_model: PLATFORM_AI_VISION_MODEL, base_url: PLATFORM_AI_BASE_URL,
     },
-    apiKey: GEMINI_API_KEY,
+    apiKey: PLATFORM_AI_API_KEY,
   };
 }
 function platformVideoConfig(quality) {
@@ -3377,8 +3574,8 @@ async function handle(req, res) {
       return send(res, 200, Object.assign({}, status, {
         ledger: ledger.rows, lots: lots.rows,
         note: status.platform_ai_configured
-          ? 'Geração com a IA da plataforma debita créditos só no sucesso. Com sua própria IA (BYOK), nenhum crédito é debitado.'
-          : 'A IA da plataforma ainda não está configurada (GEMINI_API_KEY): os créditos aparecem aqui, mas a geração por créditos só funciona quando a chave for ligada. BYOK continua funcionando sem debitar créditos.',
+          ? 'Geração de texto/imagem com a IA da plataforma (' + platformAiLabel() + ') debita créditos só no sucesso. Vídeo por créditos usa Gemini/Veo (Claude não gera vídeo) e está ' + (status.platform_video_configured ? 'ligado.' : 'desligado.') + ' Com sua própria IA (BYOK), nenhum crédito é debitado.'
+          : 'A IA da plataforma ainda não está configurada (' + platformAiLabel() + '): os créditos aparecem aqui, mas a geração por créditos só funciona quando a chave for ligada. BYOK continua funcionando sem debitar créditos.',
       }));
     } catch (e) { return serverError(res, e); }
   }
@@ -3505,7 +3702,7 @@ async function handle(req, res) {
         if (!ai) {
           return send(res, 409, {
             error: useCredits
-              ? 'IA da plataforma não configurada (GEMINI_API_KEY) e nenhuma IA BYOK conectada — nenhum crédito foi debitado e nenhum anúncio foi inventado.'
+              ? 'IA da plataforma não configurada (' + platformAiLabel() + ') e nenhuma IA BYOK conectada — nenhum crédito foi debitado e nenhum anúncio foi inventado.'
               : 'Nenhuma IA conectada: conecte sua chave de IA (BYOK) na seção IA dos grupos para analisar a foto. Nenhum anúncio foi inventado.',
             code: useCredits ? 'platform_ai_not_configured' : 'ai_not_connected',
           });
@@ -3520,7 +3717,8 @@ async function handle(req, res) {
               { error: e.message, code: e.code || null });
           }
         }
-        const model = ai.conn.vision_model || ai.conn.model || 'gpt-4o-mini';
+        const normalizedAiConn = normalizeAiConnection(ai.conn);
+        const model = normalizedAiConn.vision_model || normalizedAiConn.model;
         const system = 'Você analisa a foto de um produto para um lojista brasileiro e responde SOMENTE com JSON válido, sem markdown. '
           + 'Formato: {"title": string, "description": string, "price_cents": number|null, "category": string, "post_text": string, "motion_prompt": string}. '
           + 'title: nome curto e vendável do produto. description: descrição de venda em português, só com o que dá para ver na foto. '
@@ -3530,7 +3728,7 @@ async function handle(req, res) {
         let out;
         try {
           out = await callAiProvider(ai.conn, ai.apiKey, system, '', 90000, {
-            model, temperature: 0.4,
+            model, temperature: 0.4, maxTokens: 4096,
             userContent: [
               { type: 'text', text: 'Analise esta foto de produto e gere o anúncio em JSON.' },
               { type: 'image_url', image_url: { url: 'data:' + photo.mime + ';base64,' + photo.buffer.toString('base64') } },
@@ -3539,9 +3737,9 @@ async function handle(req, res) {
         } catch (e) {
           if (reservation) await releaseAiCredits(reservation.id);
           console.error('[foto] análise falhou:', e.message);
-          return send(res, 502, { error: useCredits
-            ? 'Falha ao chamar a IA da plataforma — nenhum crédito foi debitado. Tente novamente.'
-            : 'Falha ao chamar a IA de visão do cliente — confira provedor, modelo de visão (' + model + ') e chave, e tente novamente.' });
+          return send(res, 502, { error: (useCredits
+            ? 'Falha ao chamar a IA da plataforma — nenhum crédito foi debitado. '
+            : 'Falha ao chamar a IA de visão do cliente (modelo ' + model + '). ') + e.message });
         }
         let parsed = null;
         try {
@@ -4713,7 +4911,7 @@ async function handle(req, res) {
               'Grupo: ' + g.name + '\nNicho: ' + (g.niche || '') + '\nProduto: ' + item.name + '\nPreço: ' + priceStr
               + '\nDescrição: ' + String(item.description || '').slice(0, 500) + '\nLink: ' + link, 30000);
           } catch (e) {
-            return send(res, 502, { error: 'Falha ao chamar a IA do cliente — confira a conexão de IA e tente novamente' });
+            return send(res, 502, { error: 'Falha ao chamar a IA do cliente — ' + e.message });
           }
         } else {
           content = templatePost('shop', { produto: item.name, preco: priceStr, link, tom: 'friendly', parcelas: '' });
@@ -4821,7 +5019,7 @@ async function handle(req, res) {
           aiUsed = true;
         } catch (e) {
           console.error('[ia] falha ao gerar com a conexão do cliente:', e && e.message ? e.message : e);
-          return send(res, 502, { error: 'Falha ao chamar a IA do cliente — confira a conexão em /api/ai/connection e tente novamente' });
+          return send(res, 502, { error: 'Falha ao chamar a IA do cliente — ' + e.message });
         }
       }
       if (!aiUsed) {
@@ -4841,17 +5039,37 @@ async function handle(req, res) {
     try {
       await ensurePhotoAdSchema();
       const r = await query('SELECT provider, model, vision_model, base_url, api_key_encrypted IS NOT NULL AS configured, video_provider, video_model, video_base_url, video_api_key_encrypted IS NOT NULL AS video_configured, updated_at FROM ai_connections WHERE tenant_id=$1', [req.session.tenantId]);
-      if (!r.rows.length) return send(res, 200, { configured: false, provider: 'openai-compatible', model: 'gpt-4o-mini', vision_model: null, base_url: 'https://api.openai.com/v1', video_provider: null, video_model: null, video_base_url: null, video_configured: false });
-      return send(res, 200, r.rows[0]); // as chaves NUNCA são devolvidas
+      const defaults = aiProviderDefaults('anthropic');
+      if (!r.rows.length) return send(res, 200, { configured: false, provider: defaults.provider, model: defaults.model, vision_model: null, base_url: defaults.base_url, video_provider: null, video_model: null, video_base_url: null, video_configured: false });
+      const row = r.rows[0];
+      // Linha criada só com os padrões antigos e sem chave = nada configurado:
+      // apresenta o novo padrão Claude sem apagar escolha de quem já usa IA.
+      if (!row.configured && normalizeAiProvider(row.provider) === 'openai-compatible'
+          && row.model === AI_PROVIDER_DEFAULTS['openai-compatible'].model
+          && row.base_url === AI_PROVIDER_DEFAULTS['openai-compatible'].base_url) {
+        return send(res, 200, Object.assign({}, row, {
+          provider: defaults.provider, model: defaults.model, base_url: defaults.base_url,
+        }));
+      }
+      return send(res, 200, Object.assign({}, row, normalizeAiConnection(row))); // chaves NUNCA devolvidas
     } catch (e) { return serverError(res, e); }
   }
   if (p === '/api/ai/connection' && (method === 'PUT' || method === 'POST')) {
     if (!requireDb(res)) return;
     try {
       const body = await readJson(req);
-      const provider = typeof body.provider === 'string' && body.provider.trim() ? body.provider.trim().slice(0, 64) : 'openai-compatible';
-      const model = typeof body.model === 'string' && body.model.trim() ? body.model.trim().slice(0, 128) : 'gpt-4o-mini';
-      const baseUrl = typeof body.base_url === 'string' && body.base_url.trim() ? body.base_url.trim() : 'https://api.openai.com/v1';
+      const providerRaw = typeof body.provider === 'string' && body.provider.trim()
+        ? body.provider.trim().toLowerCase().slice(0, 64) : 'anthropic';
+      if (!['anthropic', 'claude', 'gemini', 'google', 'google-gemini', 'openai', 'openai-compatible'].includes(providerRaw)) {
+        return send(res, 400, { error: 'Provedor de IA inválido (anthropic, gemini ou openai-compatible)' });
+      }
+      const provider = normalizeAiProvider(providerRaw);
+      const defaults = aiProviderDefaults(provider);
+      const modelInput = typeof body.model === 'string' && body.model.trim() ? body.model.trim().slice(0, 128) : '';
+      const baseInput = typeof body.base_url === 'string' && body.base_url.trim() ? body.base_url.trim() : '';
+      const normalizedInput = normalizeAiConnection({ provider, model: modelInput, base_url: baseInput });
+      const model = normalizedInput.model || defaults.model;
+      const baseUrl = normalizedInput.base_url || defaults.base_url;
       if (!isHttpUrl(baseUrl)) return send(res, 400, { error: 'base_url inválida — use http:// ou https://' });
       await ensurePhotoAdSchema();
       const visionModel = body.vision_model === undefined ? undefined
@@ -4884,7 +5102,9 @@ async function handle(req, res) {
         const e = encryptSecret(String(body.video_api_key).trim());
         venc = e.enc; viv = e.iv; vtag = e.tag;
       }
-      const finalVision = visionModel === undefined ? (curRow.vision_model || null) : visionModel;
+      let finalVision = visionModel === undefined ? (curRow.vision_model || null) : visionModel;
+      if (finalVision && Object.values(AI_PROVIDER_DEFAULTS).some((d) => d.model === finalVision)
+          && finalVision !== defaults.model) finalVision = null;
       const finalVideoProvider = videoProvider === undefined ? (curRow.video_provider || null) : videoProvider;
       const finalVideoModel = videoModel === undefined ? (curRow.video_model || null) : videoModel;
       const finalVideoBase = videoBase === undefined ? (curRow.video_base_url || null) : videoBase;
@@ -4912,10 +5132,10 @@ async function handle(req, res) {
       try { apiKey = decryptSecret(r.rows[0].api_key_encrypted, r.rows[0].api_key_iv, r.rows[0].api_key_tag); }
       catch (e) { return send(res, 500, { error: 'Não foi possível descriptografar a chave — confira ENCRYPTION_KEY no servidor' }); }
       const out = await callAiProvider(r.rows[0], apiKey, 'Você é um assistente que responde de forma curta.', 'Responda apenas: ok', 15000);
-      return send(res, 200, { ok: true, model: r.rows[0].model, reply: out.slice(0, 200) });
+      return send(res, 200, { ok: true, provider: normalizeAiProvider(r.rows[0].provider), model: normalizeAiConnection(r.rows[0]).model, reply: out.slice(0, 200) });
     } catch (e) {
       console.error('[ia] teste falhou:', e && e.message ? e.message : e);
-      return send(res, 502, { error: 'Falha ao chamar o provedor de IA — confira provedor, modelo, base_url e chave' });
+      return send(res, 502, { error: 'Falha ao chamar o provedor de IA — ' + e.message });
     }
   }
   // --- Prompts pré-programados ---
