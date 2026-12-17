@@ -1223,7 +1223,7 @@ document.addEventListener('click',async(ev)=>{
 });
 
 // ---------- Dashboard: navegação por seções + visão geral ----------
-const SECTIONS=['visao-geral','whatsapp','ia','afiliados','anuncios','recebimentos','vendas'];
+const SECTIONS=['visao-geral','whatsapp','ia','afiliados','anuncios','recebimentos','configuracoes','vendas'];
 const PAGE_HEAD={'visao-geral':['Visão geral','O resumo da sua operação de divulgação.'],'whatsapp':['WhatsApp','Conexões, grupos e a fila de postagens.'],'ia':['IA dos grupos','Posts, respostas e moderação com a sua IA.'],'afiliados':['Afiliados','Quem divulga por você, com grupo e comissão próprios.'],'anuncios':['Banco de anúncios','As ofertas prontas para os afiliados divulgarem.'],'recebimentos':['Recebimentos','Seu saldo, taxas e saque para sua chave Pix.'],'configuracoes':['Configurações','Conta, plano, IA, recebimentos e afiliados num lugar só.'],'vendas':['Registrar venda','Lance a venda pelo número do grupo e a comissão entra no acumulado.']};
 function showSection(id){
   if(!SECTIONS.includes(id)) id='visao-geral';
