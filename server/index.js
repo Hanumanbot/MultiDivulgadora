@@ -31,8 +31,11 @@ const SESSION_DAYS = 30;
 const ADMIN_EMAILS = new Set(['usemultihub@gmail.com', 'multitecnologia@gmail.com']);
 function isAdminEmail(email) { return ADMIN_EMAILS.has(String(email || '').toLowerCase()); }
 
-// Provedor de envio de WhatsApp (Evolution API ou similar). Opcional:
-// sem ele a fila fica em "queued" e NADA é marcado como enviado.
+// Provedor de envio de WhatsApp: Evolution API self-hosted (decisão do
+// Rodrigo em 17/12/2026 — QR Code, envio para grupos). Opcional: sem
+// EVOLUTION_API_KEY a fila fica em "queued" e NADA é marcado como enviado.
+// WHATSAPP_PROVIDER_URL/TOKEN é o provedor genérico antigo, mantido como
+// fallback só quando a Evolution não está configurada.
 const WHATSAPP_PROVIDER_URL = (process.env.WHATSAPP_PROVIDER_URL || '').replace(/\/$/, '');
 
 // Pagamentos de assinatura: Stripe (cartão, EUA/internacional) e
@@ -461,6 +464,138 @@ async function ensureSubscriptionsSchema() {
   subscriptionsSchemaReady = true;
   return true;
 }
+// ---------- WhatsApp via Evolution API (self-hosted, v2) ----------
+// Cada whatsapp_connection vira uma instância Evolution (WHATSAPP-BAILEYS,
+// conexão por QR Code, envio para grupos ...@g.us). A chave global
+// (AUTHENTICATION_API_KEY do container) vive SÓ no .env da VPS como
+// EVOLUTION_API_KEY e nunca é devolvida/logada. Sem chave: comportamento
+// honesto antigo (status "aguardando provedor", fila em queued).
+const EVOLUTION_API_URL = (process.env.EVOLUTION_API_URL || 'http://evolution-api:8080').replace(/\/$/, '');
+const EVOLUTION_API_KEY = process.env.EVOLUTION_API_KEY || '';
+const EVOLUTION_WEBHOOK_SECRET = process.env.EVOLUTION_WEBHOOK_SECRET || '';
+function evolutionConfigured() { return !!EVOLUTION_API_KEY; }
+
+let whatsappSchemaReady = false;
+async function ensureWhatsappSchema() {
+  if (whatsappSchemaReady) return true;
+  if (!pool) return false;
+  await pool.query(`
+    ALTER TABLE whatsapp_connections ADD COLUMN IF NOT EXISTS instance_name TEXT;
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_wa_connections_instance
+      ON whatsapp_connections(instance_name) WHERE instance_name IS NOT NULL AND instance_name <> '';
+    ALTER TABLE whatsapp_connections DROP CONSTRAINT IF EXISTS whatsapp_connections_status_check;
+    ALTER TABLE whatsapp_connections ADD CONSTRAINT whatsapp_connections_status_check
+      CHECK (status IN ('disconnected','connecting','connected','error'));`);
+  whatsappSchemaReady = true;
+  return true;
+}
+
+// Chamada à Evolution com timeout. Erros carregam .status (HTTP) ou
+// .unreachable (rede/timeout) para o chamador decidir fila vs falha.
+// A mensagem é resumida e NUNCA inclui a chave.
+async function evolutionRequest(method, pathName, body, timeoutMs) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs || 15000);
+  let r;
+  try {
+    r = await fetch(EVOLUTION_API_URL + pathName, {
+      method,
+      headers: { 'Content-Type': 'application/json', apikey: EVOLUTION_API_KEY },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: ctrl.signal,
+    });
+  } catch (e) {
+    const err = new Error('Evolution API inalcançável');
+    err.unreachable = true;
+    throw err;
+  } finally { clearTimeout(timer); }
+  const text = await r.text().catch(() => '');
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+  if (!r.ok) {
+    let detail = '';
+    if (data) {
+      const m = (data.response && data.response.message) || data.message || data.error;
+      detail = Array.isArray(m) ? m.join('; ') : String(m || '');
+    }
+    const err = new Error(('Evolution API HTTP ' + r.status + (detail ? ': ' + detail : '')).slice(0, 300));
+    err.status = r.status;
+    err.evolution = true;
+    throw err;
+  }
+  return data;
+}
+// Estado da Evolution -> status local. Formato esperado de
+// GET /instance/connectionState/{name}: { instance: { state: 'open' } };
+// parse defensivo para variações entre versões 2.x.
+function mapEvolutionState(data) {
+  const raw = String((data && data.instance && data.instance.state) || (data && data.state) || (data && data.connectionStatus) || '').toLowerCase();
+  if (raw === 'open' || raw === 'connected') return 'connected';
+  if (raw === 'connecting') return 'connecting';
+  if (raw === 'close' || raw === 'closed' || raw === 'disconnected') return 'disconnected';
+  return null;
+}
+function extractQrBase64(data) {
+  const b64 = (data && data.qrcode && data.qrcode.base64) || (data && data.base64) || null;
+  if (!b64 || typeof b64 !== 'string') return null;
+  return b64.startsWith('data:') ? b64 : 'data:image/png;base64,' + b64;
+}
+function evolutionWebhookUrl() {
+  return (PUBLIC_BASE_URL || 'https://multidivulgadora.com.br') + '/api/webhooks/evolution';
+}
+// Webhook de CONNECTION_UPDATE: melhor esforço — se falhar, a tela faz
+// polling de status do mesmo jeito. Segredo vai em header próprio.
+async function setEvolutionWebhook(instanceName) {
+  if (!EVOLUTION_WEBHOOK_SECRET) return;
+  try {
+    await evolutionRequest('POST', '/webhook/set/' + encodeURIComponent(instanceName), {
+      webhook: {
+        enabled: true, url: evolutionWebhookUrl(), webhookByEvents: false, webhookBase64: false,
+        events: ['CONNECTION_UPDATE'], headers: { 'x-md-webhook-secret': EVOLUTION_WEBHOOK_SECRET },
+      },
+    });
+  } catch (e) { console.warn('[whatsapp] webhook não configurado para', instanceName, '-', e.message); }
+}
+// Garante instance_name gravado e a instância criada na Evolution.
+// Devolve { instanceName, qr } (qr do create, quando vem).
+async function ensureEvolutionInstance(conn) {
+  await ensureWhatsappSchema();
+  let instanceName = conn.instance_name;
+  if (!instanceName) {
+    instanceName = 'md-t' + conn.tenant_id + '-c' + conn.id;
+    await query('UPDATE whatsapp_connections SET instance_name=$1 WHERE id=$2', [instanceName, conn.id]);
+  }
+  try {
+    const created = await evolutionRequest('POST', '/instance/create', {
+      instanceName, integration: 'WHATSAPP-BAILEYS', qrcode: true,
+    });
+    await setEvolutionWebhook(instanceName);
+    return { instanceName, qr: extractQrBase64(created) };
+  } catch (e) {
+    // Já existe (403/409 nas versões 2.x): segue para connect/status.
+    if (e.status === 403 || e.status === 409) return { instanceName, qr: null };
+    throw e;
+  }
+}
+// Consulta o estado real e grava o status local. Instância inexistente
+// (404) = desconectado. Evolution fora do ar propaga .unreachable.
+async function refreshConnectionStatus(conn) {
+  if (!conn.instance_name) return 'disconnected';
+  let data;
+  try {
+    data = await evolutionRequest('GET', '/instance/connectionState/' + encodeURIComponent(conn.instance_name));
+  } catch (e) {
+    if (e.status === 404) {
+      await query("UPDATE whatsapp_connections SET status='disconnected' WHERE id=$1", [conn.id]);
+      return 'disconnected';
+    }
+    throw e;
+  }
+  const status = mapEvolutionState(data) || 'disconnected';
+  await query('UPDATE whatsapp_connections SET status=$1 WHERE id=$2', [status, conn.id]);
+  return status;
+}
+
 function validTaxId(v) {
   const d = digits(v);
   if (/^(\d)\1+$/.test(d)) return false;
@@ -996,6 +1131,30 @@ async function handle(req, res) {
             tenantId: row.tenant_id, plan: row.plan, period: row.billing_period,
             currency: row.currency, amountCents: Number(charge.value || row.amount_cents),
           });
+        }
+      }
+      return send(res, 200, { received: true });
+    } catch (e) { return serverError(res, e); }
+  }
+
+  // Webhook da Evolution API (CONNECTION_UPDATE): atualiza o status da
+  // conexão sem polling. Protegido por segredo (header x-md-webhook-secret
+  // ou ?secret=) vindo do env; sem segredo configurado, 503 honesto.
+  if (p === '/api/webhooks/evolution' && method === 'POST') {
+    if (!EVOLUTION_WEBHOOK_SECRET) return send(res, 503, { error: 'Webhook do WhatsApp não configurado (EVOLUTION_WEBHOOK_SECRET)' });
+    const given = String(req.headers['x-md-webhook-secret'] || url.searchParams.get('secret') || '');
+    const a = Buffer.from(given); const b = Buffer.from(EVOLUTION_WEBHOOK_SECRET);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return send(res, 401, { error: 'Segredo inválido' });
+    if (!requireDb(res)) return;
+    try {
+      const body = await readJson(req, 256 * 1024);
+      const event = String(body.event || '').toUpperCase().replace('.', '_');
+      const instanceName = String(body.instance || (body.data && body.data.instance) || '');
+      if (event === 'CONNECTION_UPDATE' && instanceName) {
+        const status = mapEvolutionState(body.data || body);
+        if (status) {
+          await ensureWhatsappSchema();
+          await query('UPDATE whatsapp_connections SET status=$1 WHERE instance_name=$2', [status, instanceName]);
         }
       }
       return send(res, 200, { received: true });
@@ -1634,11 +1793,99 @@ async function handle(req, res) {
     } catch (e) { return serverError(res, e); }
   }
 
+
+  // --- WhatsApp/Evolution: conectar (QR), status, desconectar, grupos ---
+  // Sessão + CSRF já garantidos pela guarda /api/*. Mutações: só o dono da
+  // conta (ou admin), igual ao checkout. Sem EVOLUTION_API_KEY: 503 honesto.
+  const waAction = p.match(/^\/api\/whatsapp-connections\/(\d+)\/(connect|status|disconnect|sync-groups)$/);
+  if (waAction && (method === 'POST' || (method === 'GET' && waAction[2] === 'status'))) {
+    if (!requireDb(res)) return;
+    const connId = waAction[1]; const action = waAction[2];
+    try {
+      await ensureWhatsappSchema();
+      const cr = await query('SELECT id, tenant_id, label, phone, provider, status, instance_name FROM whatsapp_connections WHERE id=$1 AND tenant_id=$2', [connId, req.session.tenantId]);
+      if (!cr.rows.length) return send(res, 404, { error: 'Conexão não encontrada ou de outra conta' });
+      const conn = cr.rows[0];
+      if (action === 'status') {
+        if (!evolutionConfigured()) return send(res, 200, { id: conn.id, status: conn.status, provider_configured: false });
+        try {
+          const status = await refreshConnectionStatus(conn);
+          return send(res, 200, { id: conn.id, status, provider_configured: true });
+        } catch (e) {
+          if (e.unreachable) return send(res, 200, { id: conn.id, status: conn.status, provider_configured: true, provider_reachable: false });
+          throw e;
+        }
+      }
+      if (req.session.role !== 'owner' && !req.session.is_admin) return send(res, 403, { error: 'Só o dono da conta pode gerenciar a conexão de WhatsApp' });
+      if (!evolutionConfigured()) return send(res, 503, { error: 'Provedor de WhatsApp não configurado (EVOLUTION_API_KEY) — a conexão segue aguardando provedor.', provider_configured: false });
+      if (action === 'connect') {
+        const { instanceName, qr } = await ensureEvolutionInstance(conn);
+        conn.instance_name = instanceName;
+        const current = await refreshConnectionStatus(conn).catch((e) => { if (e.unreachable) throw e; return 'disconnected'; });
+        if (current === 'connected') return send(res, 200, { id: conn.id, status: 'connected', qr_base64: null, provider_configured: true });
+        let qrBase64 = qr;
+        if (!qrBase64) {
+          const data = await evolutionRequest('GET', '/instance/connect/' + encodeURIComponent(instanceName));
+          qrBase64 = extractQrBase64(data);
+          const st = mapEvolutionState(data);
+          if (st === 'connected') {
+            await query("UPDATE whatsapp_connections SET status='connected' WHERE id=$1", [conn.id]);
+            return send(res, 200, { id: conn.id, status: 'connected', qr_base64: null, provider_configured: true });
+          }
+        }
+        await query("UPDATE whatsapp_connections SET status='connecting' WHERE id=$1", [conn.id]);
+        return send(res, 200, { id: conn.id, status: 'connecting', qr_base64: qrBase64, provider_configured: true });
+      }
+      if (action === 'disconnect') {
+        if (conn.instance_name) {
+          // Logout + delete, melhor esforço: mesmo se a Evolution falhar,
+          // o status local volta para desconectado (nada finge conectado).
+          try { await evolutionRequest('DELETE', '/instance/logout/' + encodeURIComponent(conn.instance_name)); } catch (e) { /* segue */ }
+          try { await evolutionRequest('DELETE', '/instance/delete/' + encodeURIComponent(conn.instance_name)); } catch (e) { /* segue */ }
+        }
+        await query("UPDATE whatsapp_connections SET status='disconnected' WHERE id=$1", [conn.id]);
+        return send(res, 200, { id: conn.id, status: 'disconnected', provider_configured: true });
+      }
+      if (action === 'sync-groups') {
+        if (!conn.instance_name) return send(res, 409, { error: 'Conecte o número pelo QR Code antes de sincronizar os grupos.' });
+        const status = await refreshConnectionStatus(conn);
+        if (status !== 'connected') return send(res, 409, { error: 'Número não conectado — escaneie o QR Code e tente de novo.' });
+        const data = await evolutionRequest('GET', '/group/fetchAllGroups/' + encodeURIComponent(conn.instance_name) + '?getParticipants=false', undefined, 30000);
+        const groups = Array.isArray(data) ? data : (data && Array.isArray(data.groups) ? data.groups : []);
+        const limit = req.session.is_admin ? Infinity : planOf(req.session.tenant.plan).groups_limit;
+        const existing = await query('SELECT id, group_jid FROM whatsapp_groups WHERE tenant_id=$1', [req.session.tenantId]);
+        const byJid = new Map(existing.rows.filter((g) => g.group_jid).map((g) => [g.group_jid, g.id]));
+        let total = existing.rows.length; let imported = 0; let updated = 0; let skipped = 0;
+        for (const g of groups) {
+          const jid = String(g.id || g.groupJid || '');
+          if (!jid.endsWith('@g.us')) continue;
+          const name = String(g.subject || g.name || 'Grupo sem nome').slice(0, 200);
+          const members = Number.isInteger(g.size) ? g.size : (Array.isArray(g.participants) ? g.participants.length : 0);
+          if (byJid.has(jid)) {
+            await query('UPDATE whatsapp_groups SET name=$1, member_count=$2, connection_id=$3 WHERE id=$4 AND tenant_id=$5',
+              [name, members, conn.id, byJid.get(jid), req.session.tenantId]);
+            updated++;
+          } else if (total < limit) {
+            const ins = await query('INSERT INTO whatsapp_groups (tenant_id, connection_id, name, group_jid, member_count) VALUES ($1,$2,$3,$4,$5) RETURNING id',
+              [req.session.tenantId, conn.id, name, jid, members]);
+            byJid.set(jid, ins.rows[0].id);
+            total++; imported++;
+          } else skipped++;
+        }
+        return send(res, 200, { imported, updated, skipped, total_found: groups.length, groups_limit: limit === Infinity ? null : limit });
+      }
+    } catch (e) {
+      if (e.unreachable) return send(res, 502, { error: 'Evolution API inalcançável no momento — tente novamente em instantes.' });
+      if (e.evolution) return send(res, 502, { error: e.message });
+      return serverError(res, e);
+    }
+  }
+
   // --- CRUD genérico (whitelist, tenant isolado, limites de plano no create) ---
   const TABLES = {
     products: { cols: ['name', 'description', 'price_cents', 'type', 'image_url', 'active'], read: ['id', 'name', 'description', 'price_cents', 'type', 'image_url', 'active', 'created_at'] },
     'affiliate-ids': { table: 'affiliate_ids', cols: ['marketplace', 'affiliate_id', 'sub_id'], read: ['id', 'marketplace', 'affiliate_id', 'sub_id', 'created_at'] },
-    'whatsapp-connections': { table: 'whatsapp_connections', cols: ['label', 'phone', 'provider', 'status'], read: ['id', 'label', 'phone', 'provider', 'status', 'created_at'] },
+    'whatsapp-connections': { table: 'whatsapp_connections', cols: ['label', 'phone', 'provider'], read: ['id', 'label', 'phone', 'provider', 'status', 'instance_name', 'created_at'] },
     'whatsapp-groups': { table: 'whatsapp_groups', cols: ['connection_id', 'name', 'group_jid', 'niche', 'member_count'], read: ['id', 'connection_id', 'name', 'group_jid', 'niche', 'member_count', 'created_at'] },
     resellers: { cols: ['user_id', 'name', 'email', 'whatsapp'], read: ['id', 'user_id', 'name', 'email', 'whatsapp', 'created_at'] },
   };
@@ -1650,6 +1897,7 @@ async function handle(req, res) {
     const id = crud[2];
     const tid = req.session.tenantId;
     try {
+      if (table === 'whatsapp_connections') await ensureWhatsappSchema();
       if (method === 'GET' && !id) {
         const rawLimit = Number(url.searchParams.get('limit') || 100);
         const limit = Number.isFinite(rawLimit) ? Math.min(200, Math.max(1, rawLimit)) : 100;
@@ -1681,7 +1929,7 @@ async function handle(req, res) {
           const lim = await checkPlanLimit(req.session, 'connections');
           if (lim) return send(res, 403, { error: lim });
           if (!data.label || !String(data.label).trim()) return send(res, 400, { error: 'Nome da conexão obrigatório' });
-          if (data.status !== undefined && !['disconnected', 'connected', 'error'].includes(data.status)) return send(res, 400, { error: 'Status inválido' });
+          await ensureWhatsappSchema(); // status é do servidor (Evolution), nunca do cliente
         }
         if (table === 'whatsapp_groups') {
           const lim = await checkPlanLimit(req.session, 'groups');
@@ -1731,6 +1979,14 @@ async function handle(req, res) {
       }
       if (method === 'DELETE' && id) {
         if (!isInt(id)) return send(res, 400, { error: 'id inválido' });
+        if (table === 'whatsapp_connections' && evolutionConfigured()) {
+          const cr = await query('SELECT instance_name FROM whatsapp_connections WHERE id=$1 AND tenant_id=$2', [id, tid]);
+          const inst = cr.rows.length && cr.rows[0].instance_name;
+          if (inst) {
+            try { await evolutionRequest('DELETE', '/instance/logout/' + encodeURIComponent(inst)); } catch (e) { /* melhor esforço */ }
+            try { await evolutionRequest('DELETE', '/instance/delete/' + encodeURIComponent(inst)); } catch (e) { /* melhor esforço */ }
+          }
+        }
         const r = await query(`DELETE FROM ${table} WHERE id=$1 AND tenant_id=$2 RETURNING id`, [id, tid]);
         if (!r.rows.length) return send(res, 404, { error: 'Não encontrado' });
         return send(res, 200, { deleted: true, id: Number(id) });
@@ -2045,22 +2301,29 @@ async function handle(req, res) {
 
 // ---------- Worker da fila (a cada 60s) ----------
 // Respeita o horário de funcionamento do tenant e o intervalo entre envios
-// de cada grupo. Envia SÓ via WHATSAPP_PROVIDER_URL; sem ele, os itens ficam
-// em "queued" e nada é marcado como enviado.
+// de cada grupo. Envio real via Evolution API (sendText para o group_jid);
+// sem EVOLUTION_API_KEY cai no provedor genérico antigo
+// (WHATSAPP_PROVIDER_URL) e, sem nenhum dos dois, os itens ficam em
+// "queued" e nada é marcado como enviado. Sem conexão conectada o item
+// continua na fila (não falha à toa); erro respondido pela Evolution marca
+// failed com motivo resumido; Evolution inalcançável mantém queued.
 let workerRunning = false;
 let providerWarnedAt = 0;
 async function runQueueWorker() {
   if (workerRunning || !pool) return;
   workerRunning = true;
   try {
-    if (!WHATSAPP_PROVIDER_URL) {
+    const useEvolution = evolutionConfigured();
+    if (!useEvolution && !WHATSAPP_PROVIDER_URL) {
       if (Date.now() - providerWarnedAt > 60 * 60 * 1000) {
-        console.warn('[fila] WHATSAPP_PROVIDER_URL não configurado — itens da fila seguem em "queued", nada é marcado como enviado.');
+        console.warn('[fila] WhatsApp não configurado (EVOLUTION_API_KEY) — itens da fila seguem em "queued", nada é marcado como enviado.');
         providerWarnedAt = Date.now();
       }
       return;
     }
-    const due = await query("SELECT q.*, g.group_jid, t.operating_days, t.operating_start, t.operating_end FROM queue_items q JOIN tenants t ON t.id=q.tenant_id LEFT JOIN whatsapp_groups g ON g.id=q.group_id WHERE q.status='queued' AND q.scheduled_at <= now() ORDER BY q.priority DESC, q.scheduled_at ASC LIMIT 20");
+    if (useEvolution) await ensureWhatsappSchema();
+    const due = await query("SELECT q.*, g.group_jid, g.connection_id, c.instance_name, c.status AS conn_status, t.operating_days, t.operating_start, t.operating_end FROM queue_items q JOIN tenants t ON t.id=q.tenant_id LEFT JOIN whatsapp_groups g ON g.id=q.group_id LEFT JOIN whatsapp_connections c ON c.id=g.connection_id WHERE q.status='queued' AND q.scheduled_at <= now() ORDER BY q.priority DESC, q.scheduled_at ASC LIMIT 20");
+    const stateCache = new Map(); // instance_name -> status nesta volta
     for (const item of due.rows) {
       const now = new Date();
       const days = String(item.operating_days || '1,2,3,4,5').split(',').map(Number);
@@ -2079,23 +2342,55 @@ async function runQueueWorker() {
         }
       }
       try {
-        const payload = JSON.stringify({ group_jid: item.group_jid || null, group_id: item.group_id, content: item.content, link_url: item.link_url });
-        const ok = await new Promise((resolve) => {
-          const u = new URL(WHATSAPP_PROVIDER_URL + '/send');
-          const lib = u.protocol === 'http:' ? http : https;
-          const pr = lib.request(u, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload), ...(WHATSAPP_PROVIDER_TOKEN ? { Authorization: 'Bearer ' + WHATSAPP_PROVIDER_TOKEN } : {}) }, timeout: 15000 }, (rs) => {
-            rs.resume();
-            rs.on('end', () => resolve(rs.statusCode >= 200 && rs.statusCode < 300));
-          });
-          pr.on('timeout', () => { pr.destroy(); resolve(false); });
-          pr.on('error', () => resolve(false));
-          pr.write(payload); pr.end();
-        });
-        if (ok) {
-          await query("UPDATE queue_items SET status='sent', sent_at=now() WHERE id=$1", [item.id]);
+        if (useEvolution) {
+          if (!item.group_jid) {
+            await query("UPDATE queue_items SET status='failed', last_error='Grupo sem ID do WhatsApp — sincronize os grupos da conexão' WHERE id=$1", [item.id]);
+            continue;
+          }
+          if (!item.instance_name) continue; // grupo sem conexão: espera conectar
+          let connStatus = stateCache.get(item.instance_name);
+          if (!connStatus) {
+            try {
+              connStatus = await refreshConnectionStatus({ id: item.connection_id, instance_name: item.instance_name });
+            } catch (e) {
+              if (e.unreachable) return; // Evolution fora: tenta na próxima volta, sem falhar itens
+              connStatus = 'disconnected';
+            }
+            stateCache.set(item.instance_name, connStatus);
+          }
+          if (connStatus !== 'connected') continue; // sem conexão conectada: continua queued
+          const text = item.link_url && !String(item.content).includes(item.link_url)
+            ? item.content + '\n' + item.link_url : item.content;
+          try {
+            await evolutionRequest('POST', '/message/sendText/' + encodeURIComponent(item.instance_name),
+              { number: item.group_jid, text });
+          } catch (e) {
+            if (e.unreachable) return; // idem: não marca falha por queda do provedor
+            await query('UPDATE queue_items SET status=$1, last_error=$2 WHERE id=$3',
+              ['failed', ('WhatsApp recusou o envio: ' + e.message).slice(0, 300), item.id]);
+            continue;
+          }
+          await query("UPDATE queue_items SET status='sent', sent_at=now(), last_error=NULL WHERE id=$1", [item.id]);
           if (item.post_id) await query("UPDATE posts SET status='sent' WHERE id=$1", [item.post_id]);
         } else {
-          await query("UPDATE queue_items SET status='failed', last_error='Provedor de WhatsApp não confirmou o envio' WHERE id=$1", [item.id]);
+          const payload = JSON.stringify({ group_jid: item.group_jid || null, group_id: item.group_id, content: item.content, link_url: item.link_url });
+          const ok = await new Promise((resolve) => {
+            const u = new URL(WHATSAPP_PROVIDER_URL + '/send');
+            const lib = u.protocol === 'http:' ? http : https;
+            const pr = lib.request(u, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload), ...(WHATSAPP_PROVIDER_TOKEN ? { Authorization: 'Bearer ' + WHATSAPP_PROVIDER_TOKEN } : {}) }, timeout: 15000 }, (rs) => {
+              rs.resume();
+              rs.on('end', () => resolve(rs.statusCode >= 200 && rs.statusCode < 300));
+            });
+            pr.on('timeout', () => { pr.destroy(); resolve(false); });
+            pr.on('error', () => resolve(false));
+            pr.write(payload); pr.end();
+          });
+          if (ok) {
+            await query("UPDATE queue_items SET status='sent', sent_at=now() WHERE id=$1", [item.id]);
+            if (item.post_id) await query("UPDATE posts SET status='sent' WHERE id=$1", [item.post_id]);
+          } else {
+            await query("UPDATE queue_items SET status='failed', last_error='Provedor de WhatsApp não confirmou o envio' WHERE id=$1", [item.id]);
+          }
         }
       } catch (e) {
         console.error('[fila] erro ao enviar item', item.id, e && e.message ? e.message : e);

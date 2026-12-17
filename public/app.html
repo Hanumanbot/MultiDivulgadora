@@ -149,6 +149,18 @@ td .mut{font-size:13px}
 .empty b{display:block;font-size:15.5px;margin-bottom:3px}
 .empty p{margin:0 auto;max-width:420px;color:var(--mut);font-size:14px}
 
+.act{min-height:37px;padding:0 14px;border:1.5px solid #b9c8f2;border-radius:9px;background:var(--blue-soft);color:var(--blue);font:750 13.5px inherit;cursor:pointer;white-space:nowrap;transition:background .16s,border-color .16s}
+.act:hover{background:#d7e2fb;border-color:#93a9e4}
+.act:disabled{opacity:.55;cursor:wait}
+.row-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.modal-back{display:none;position:fixed;inset:0;z-index:80;background:rgba(10,20,60,.55);align-items:center;justify-content:center;padding:18px}
+.modal-back.show{display:flex}
+.modal{background:#fff;border-radius:20px;box-shadow:var(--shadow-lg);max-width:400px;width:100%;padding:28px 26px;text-align:center}
+.modal h3{font-size:19px;margin-bottom:6px}
+.modal .qr-box{margin:18px auto 6px;width:264px;height:264px;max-width:100%;display:grid;place-items:center;background:#f4f6fd;border:1.5px dashed #c9d4ef;border-radius:16px;color:var(--mut);font-size:14px;padding:16px}
+.modal .qr-box img{width:100%;height:100%;object-fit:contain;border-radius:8px}
+.modal .btn{margin-top:14px}
+
 /* ---------- Responsive ---------- */
 @media(max-width:860px){
   .layout{grid-template-columns:1fr}
@@ -241,7 +253,8 @@ td .mut{font-size:13px}
 <div class="card">
   <div class="card-head"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg></span>
   <div><h2>Conexões (números)</h2><p class="sub">O número que vai divulgar nos grupos.</p></div></div>
-  <div class="alert alert-warn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 4 2.5 20h19z" stroke-linejoin="round"/><path d="M12 10v4.5M12 17.3v.2"/></svg><span><b>Aviso:</b> o provedor de WhatsApp ainda não está conectado nesta conta. Você já pode cadastrar conexões e grupos e deixar posts agendados, mas <b>nada é enviado</b> até o provedor ser ligado — os posts ficam guardados na fila.</span></div>
+  <div class="alert alert-warn" id="wa-provider-alert"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 4 2.5 20h19z" stroke-linejoin="round"/><path d="M12 10v4.5M12 17.3v.2"/></svg><span id="wa-provider-alert-text"><b>Aviso:</b> o provedor de WhatsApp ainda não está conectado nesta conta. Você já pode cadastrar conexões e grupos e deixar posts agendados, mas <b>nada é enviado</b> até o provedor ser ligado — os posts ficam guardados na fila.</span></div>
+  <div class="alert alert-warn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 4 2.5 20h19z" stroke-linejoin="round"/><path d="M12 10v4.5M12 17.3v.2"/></svg><span data-wa-ban-warning>Disparo em massa pode banir o número no WhatsApp. Use um número dedicado para divulgação, respeite os intervalos entre envios e evite mensagens para quem não pediu.</span></div>
   <div id="wa-conn-msg"></div>
   <div class="table-wrap"><table><thead><tr><th>Conexão</th><th>Telefone</th><th>Status</th><th><span class="sr-only">Ações</span></th></tr></thead>
   <tbody id="wa-conn-rows"><tr><td colspan="4" class="mut">Carregando...</td></tr></tbody></table></div>
@@ -351,6 +364,15 @@ td .mut{font-size:13px}
   </form>
 </div>
 </section>
+<div class="modal-back" id="wa-qr-modal" role="dialog" aria-modal="true" aria-labelledby="wa-qr-title">
+  <div class="modal">
+    <h3 id="wa-qr-title">Conectar WhatsApp</h3>
+    <p class="sub" id="wa-qr-sub">No celular, abra o WhatsApp em Aparelhos conectados e escaneie o código.</p>
+    <div class="qr-box" id="wa-qr-box">Gerando QR Code...</div>
+    <p class="sub" id="wa-qr-status" aria-live="polite"></p>
+    <button class="btn" type="button" id="wa-qr-close">Fechar</button>
+  </div>
+</div>
 </main>
 </div>
 <style>.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}</style>
@@ -393,17 +415,94 @@ const EMPTY_ICO='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stro
 function emptyRow(cols,title,text){return '<tr><td colspan="'+cols+'"><div class="empty"><span class="empty-ico">'+EMPTY_ICO+'</span><b>'+title+'</b><p>'+text+'</p></div></td></tr>';}
 function badge(status,map){const m=map[status]||['b-mut',status];return '<span class="badge '+m[0]+'">'+esc(m[1])+'</span>';}
 const fmtDate=v=>v?new Date(v).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}):'—';
-const CONN_STATUS={disconnected:['b-warn','Aguardando provedor'],connected:['b-ok','Conectado'],error:['b-err','Erro na conexão']};
+const tt=(k,fallback,vars)=>{let out=window.MDI18N?MDI18N.t(k,vars):fallback;if(vars)Object.keys(vars).forEach(x=>{out=out.split('{'+x+'}').join(String(vars[x]));});return out;};
+let waProviderConfigured=null;
+function connBadge(c){
+  if(c.status==='connected')return '<span class="badge b-ok">'+esc(tt('waConnected','Conectado'))+'</span>';
+  if(c.status==='connecting')return '<span class="badge b-blue">'+esc(tt('waConnecting','Conectando...'))+'</span>';
+  if(c.status==='error')return '<span class="badge b-err">'+esc(tt('waConnError','Erro na conexão'))+'</span>';
+  if(waProviderConfigured===false)return '<span class="badge b-warn">'+esc(tt('waAwaitingProvider','Aguardando provedor'))+'</span>';
+  return '<span class="badge b-mut">'+esc(tt('waDisconnected','Desconectado'))+'</span>';
+}
+function renderProviderAlert(){
+  const el=$('wa-provider-alert');if(!el)return;
+  if(waProviderConfigured===true){el.style.display='none';return;}
+  el.style.display='';
+  $('wa-provider-alert-text').innerHTML='<b>'+esc(tt('waWarning','Aviso:'))+'</b> '+esc(tt('waProviderOff','o provedor de WhatsApp ainda não está conectado nesta conta. Você já pode cadastrar conexões e grupos e deixar posts agendados, mas nada é enviado até o provedor ser ligado — os posts ficam guardados na fila.'));
+}
 const QUEUE_STATUS={queued:['b-blue','Na fila'],sent:['b-ok','Enviado'],failed:['b-err','Falhou'],skipped:['b-mut','Pulado'],cancelled:['b-mut','Cancelado']};
 let waConns=null,waGroups=null,waQueue=null,affRows=null,adRows=null,planName='—';
 async function loadWhatsApp(){await loadWaConns();await loadWaGroups();await loadWaQueue();}
 async function loadWaConns(){
   try{
     waConns=await api('/api/whatsapp-connections');renderOverview();
-    $('wa-conn-rows').innerHTML=waConns.length?waConns.map(c=>'<tr><td><b>'+esc(c.label)+'</b></td><td>'+esc(c.phone||'—')+'</td><td>'+badge(c.status,CONN_STATUS)+'</td><td><button class="del" type="button" data-del-conn="'+c.id+'">Excluir</button></td></tr>').join(''):emptyRow(4,'Nenhuma conexão ainda','Cadastre o primeiro número de WhatsApp no formulário abaixo para começar a divulgar.');
-    $('wa-group-conn').innerHTML='<option value="">Sem conexão por enquanto</option>'+waConns.map(c=>'<option value="'+c.id+'">'+esc(c.label)+(c.phone?' — '+esc(c.phone):'')+'</option>').join('');
+    renderConnRows();
+    // Status real: consulta cada conexão (o backend fala com a Evolution).
+    for(const c of waConns){
+      try{const st=await api('/api/whatsapp-connections/'+c.id+'/status');c.status=st.status;waProviderConfigured=st.provider_configured!==false;}
+      catch(e){/* mantém o status gravado */}
+    }
+    if(!waConns.length&&waProviderConfigured===null)waProviderConfigured=false;
+    renderProviderAlert();renderConnRows();
   }catch(e){$('wa-conn-rows').innerHTML='<tr><td colspan="4" class="err">'+esc(e.message)+'</td></tr>';}
 }
+function renderConnRows(){
+  if(!waConns)return;
+  $('wa-conn-rows').innerHTML=waConns.length?waConns.map(c=>{
+    const actions=[];
+    if(c.status==='connected'){
+      actions.push('<button class="act" type="button" data-sync-conn="'+c.id+'">'+esc(tt('waSyncGroups','Sincronizar grupos'))+'</button>');
+      actions.push('<button class="act" type="button" data-disconnect-conn="'+c.id+'">'+esc(tt('waDisconnect','Desconectar'))+'</button>');
+    }else{
+      actions.push('<button class="act" type="button" data-connect-conn="'+c.id+'">'+esc(tt('waConnect','Conectar'))+'</button>');
+    }
+    actions.push('<button class="del" type="button" data-del-conn="'+c.id+'">'+esc(tt('waDelete','Excluir'))+'</button>');
+    return '<tr><td><b>'+esc(c.label)+'</b></td><td>'+esc(c.phone||'—')+'</td><td>'+connBadge(c)+'</td><td><span class="row-actions">'+actions.join('')+'</span></td></tr>';
+  }).join(''):emptyRow(4,tt('waNoConnTitle','Nenhuma conexão ainda'),tt('waNoConnText','Cadastre o primeiro número de WhatsApp no formulário abaixo e conecte pelo QR Code.'));
+  $('wa-group-conn').innerHTML='<option value="">'+esc(tt('waNoConnOption','Sem conexão por enquanto'))+'</option>'+waConns.map(c=>'<option value="'+c.id+'">'+esc(c.label)+(c.phone?' — '+esc(c.phone):'')+'</option>').join('');
+}
+let waQrTimer=null,waQrConnId=null,waQrPolls=0;
+function closeQrModal(){
+  $('wa-qr-modal').classList.remove('show');
+  if(waQrTimer){clearInterval(waQrTimer);waQrTimer=null;}
+  waQrConnId=null;
+}
+async function openQrModal(connId){
+  waQrConnId=connId;waQrPolls=0;
+  $('wa-qr-title').textContent=tt('waQrTitle','Conectar WhatsApp');
+  $('wa-qr-sub').textContent=tt('waQrSub','No celular, abra o WhatsApp em Aparelhos conectados e escaneie o código.');
+  $('wa-qr-close').textContent=tt('close','Fechar');
+  $('wa-qr-box').textContent=tt('waQrGenerating','Gerando QR Code...');
+  $('wa-qr-status').textContent='';
+  $('wa-qr-modal').classList.add('show');
+  const askQr=async()=>{
+    const d=await api('/api/whatsapp-connections/'+connId+'/connect',{method:'POST',body:'{}'});
+    waProviderConfigured=d.provider_configured!==false;renderProviderAlert();
+    if(d.status==='connected'){await onWaConnected();return true;}
+    if(d.qr_base64)$('wa-qr-box').innerHTML='<img alt="QR Code" src="'+esc(d.qr_base64)+'">';
+    $('wa-qr-status').textContent=tt('waQrWaiting','Aguardando a leitura do código...');
+    return false;
+  };
+  try{ if(await askQr())return; }
+  catch(e){$('wa-qr-box').textContent=e.message;$('wa-qr-status').textContent='';return;}
+  // Polling de status a cada 3s; QR novo a cada ~24s (ele expira).
+  waQrTimer=setInterval(async()=>{
+    if(waQrConnId!==connId){clearInterval(waQrTimer);waQrTimer=null;return;}
+    waQrPolls++;
+    try{
+      if(waQrPolls%8===0){await askQr();return;}
+      const st=await api('/api/whatsapp-connections/'+connId+'/status');
+      if(st.status==='connected')await onWaConnected();
+    }catch(e){/* tenta na próxima volta */}
+  },3000);
+}
+async function onWaConnected(){
+  closeQrModal();
+  msg('wa-conn-msg',tt('waConnectedMsg','Número conectado! Sincronize os grupos para começar a divulgar.'),true);
+  await loadWaConns();
+}
+$('wa-qr-close').addEventListener('click',closeQrModal);
+$('wa-qr-modal').addEventListener('click',ev=>{if(ev.target.id==='wa-qr-modal')closeQrModal();});
 async function loadWaGroups(){
   try{
     waGroups=await api('/api/whatsapp-groups');renderOverview();
@@ -416,14 +515,14 @@ async function loadWaQueue(){
   try{
     const rows=await api('/api/queue');waQueue=rows;renderOverview();
     const groupName=id=>{const g=waGroups.find(x=>x.id===id);return g?g.name:'Grupo removido';};
-    $('wa-queue-rows').innerHTML=rows.length?rows.map(q=>'<tr><td>'+esc(groupName(q.group_id))+'</td><td>'+esc(String(q.content||'').slice(0,90))+(String(q.content||'').length>90?'…':'')+(q.link_url?'<br><a href="'+esc(q.link_url)+'" target="_blank" rel="noopener">link</a>':'')+(q.last_error?'<br><span class="err">'+esc(q.last_error)+'</span>':'')+'</td><td>'+fmtDate(q.scheduled_at)+'</td><td>'+badge(q.status,QUEUE_STATUS)+(q.priority?' <span class="badge b-warn">urgente</span>':'')+'</td><td>'+(q.status==='queued'?'<button class="del" type="button" data-cancel-queue="'+q.id+'">Cancelar</button>':'')+'</td></tr>').join(''):emptyRow(5,'Fila vazia','Agende o primeiro post abaixo; ele fica guardado até o provedor ser conectado.');
+    $('wa-queue-rows').innerHTML=rows.length?rows.map(q=>'<tr><td>'+esc(groupName(q.group_id))+'</td><td>'+esc(String(q.content||'').slice(0,90))+(String(q.content||'').length>90?'…':'')+(q.link_url?'<br><a href="'+esc(q.link_url)+'" target="_blank" rel="noopener">link</a>':'')+(q.last_error?'<br><span class="err">'+esc(q.last_error)+'</span>':'')+'</td><td>'+fmtDate(q.scheduled_at)+'</td><td>'+badge(q.status,QUEUE_STATUS)+(q.priority?' <span class="badge b-warn">urgente</span>':'')+'</td><td>'+(q.status==='queued'?'<button class="del" type="button" data-cancel-queue="'+q.id+'">Cancelar</button>':'')+'</td></tr>').join(''):emptyRow(5,tt('waQueueEmptyTitle','Fila vazia'),tt('waQueueEmptyText','Agende o primeiro post abaixo; ele sai no horário pelo número conectado.'));
   }catch(e){$('wa-queue-rows').innerHTML='<tr><td colspan="5" class="err">'+esc(e.message)+'</td></tr>';}
 }
 $('wa-conn-form').addEventListener('submit',async(ev)=>{
   ev.preventDefault();
   try{
     await api('/api/whatsapp-connections',{method:'POST',body:JSON.stringify({label:$('wa-conn-label').value.trim(),phone:$('wa-conn-phone').value.trim()||null})});
-    msg('wa-conn-msg','Conexão cadastrada. Ela fica como "aguardando provedor" até o WhatsApp ser ligado.',true);ev.target.reset();loadWaConns();
+    msg('wa-conn-msg',tt('waConnCreated','Conexão cadastrada. Toque em Conectar e escaneie o QR Code com o WhatsApp do número.'),true);ev.target.reset();loadWaConns();
   }catch(e){msg('wa-conn-msg',e.message,false);}
 });
 $('wa-group-form').addEventListener('submit',async(ev)=>{
@@ -441,16 +540,20 @@ $('wa-queue-form').addEventListener('submit',async(ev)=>{
   if(!$('wa-queue-group').value){msg('wa-queue-msg','Cadastre um grupo antes de agendar o post.',false);return;}
   try{
     await api('/api/queue',{method:'POST',body:JSON.stringify({group_id:Number($('wa-queue-group').value),content:$('wa-queue-text').value.trim(),link_url:$('wa-queue-link').value.trim()||null,scheduled_at:new Date($('wa-queue-when').value).toISOString()})});
-    msg('wa-queue-msg','Post agendado e guardado na fila. Ele só é enviado quando o provedor de WhatsApp estiver conectado.',true);ev.target.reset();loadWaQueue();
+    msg('wa-queue-msg',tt('waQueuedMsg','Post agendado. Ele é enviado no horário, pelo número conectado ao grupo.'),true);ev.target.reset();loadWaQueue();
   }catch(e){msg('wa-queue-msg',e.message,false);}
 });
 document.addEventListener('click',async(ev)=>{
   const dc=ev.target.closest('[data-del-conn]'),dg=ev.target.closest('[data-del-group]'),cq=ev.target.closest('[data-cancel-queue]');
+  const cc=ev.target.closest('[data-connect-conn]'),xd=ev.target.closest('[data-disconnect-conn]'),sg=ev.target.closest('[data-sync-conn]');
   try{
-    if(dc){if(!confirm('Excluir esta conexão? Os grupos dela ficam sem conexão.'))return;await api('/api/whatsapp-connections/'+dc.dataset.delConn,{method:'DELETE'});msg('wa-conn-msg','Conexão excluída.',true);await loadWaConns();loadWaGroups();}
+    if(cc){await openQrModal(Number(cc.dataset.connectConn));}
+    else if(xd){if(!confirm(tt('waDisconnectConfirm','Desconectar este número? Os posts da fila param de ser enviados por ele.')))return;xd.disabled=true;await api('/api/whatsapp-connections/'+xd.dataset.disconnectConn+'/disconnect',{method:'POST',body:'{}'});msg('wa-conn-msg',tt('waDisconnectedMsg','Número desconectado.'),true);await loadWaConns();}
+    else if(sg){sg.disabled=true;sg.textContent=tt('waSyncing','Sincronizando...');const r=await api('/api/whatsapp-connections/'+sg.dataset.syncConn+'/sync-groups',{method:'POST',body:'{}'});msg('wa-group-msg',tt('waSyncResult','Grupos sincronizados: {imported} novos, {updated} atualizados'+(r.skipped?', {skipped} fora do limite do plano':''),r),true);await loadWaGroups();loadWaQueue();await loadWaConns();}
+    else if(dc){if(!confirm(tt('waDeleteConnConfirm','Excluir esta conexão? Os grupos dela ficam sem conexão.')))return;await api('/api/whatsapp-connections/'+dc.dataset.delConn,{method:'DELETE'});msg('wa-conn-msg',tt('waConnDeleted','Conexão excluída.'),true);await loadWaConns();loadWaGroups();}
     else if(dg){if(!confirm('Excluir este grupo? Os posts agendados para ele saem da fila.'))return;await api('/api/whatsapp-groups/'+dg.dataset.delGroup,{method:'DELETE'});msg('wa-group-msg','Grupo excluído.',true);await loadWaGroups();loadWaQueue();}
     else if(cq){await api('/api/queue/'+cq.dataset.cancelQueue+'/cancel',{method:'POST',body:'{}'});msg('wa-queue-msg','Post cancelado.',true);loadWaQueue();}
-  }catch(e){msg(dc?'wa-conn-msg':dg?'wa-group-msg':'wa-queue-msg',e.message,false);}
+  }catch(e){msg(sg?'wa-group-msg':cq?'wa-queue-msg':'wa-conn-msg',e.message,false);if(sg){sg.disabled=false;}if(xd){xd.disabled=false;}}
 });
 async function loadAffiliates(){
   try{

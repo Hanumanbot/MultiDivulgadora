@@ -30,12 +30,87 @@ services:
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
       WHATSAPP_PROVIDER_URL: ${WHATSAPP_PROVIDER_URL:-}
       WHATSAPP_PROVIDER_TOKEN: ${WHATSAPP_PROVIDER_TOKEN:-}
+      # WhatsApp via Evolution API (serviço abaixo, profile "whatsapp").
+      # Sem EVOLUTION_API_KEY o app mantém o comportamento honesto antigo:
+      # conexões "aguardando provedor" e fila em queued.
+      EVOLUTION_API_URL: ${EVOLUTION_API_URL:-http://evolution-api:8080}
+      EVOLUTION_API_KEY: ${EVOLUTION_API_KEY:-}
+      EVOLUTION_WEBHOOK_SECRET: ${EVOLUTION_WEBHOOK_SECRET:-}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+      # Pagamentos: sem este repasse as chaves do .env não chegam ao app.
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      OPENPIX_APP_ID: ${OPENPIX_APP_ID:-}
+      OPENPIX_WEBHOOK_PUBLIC_KEY: ${OPENPIX_WEBHOOK_PUBLIC_KEY:-}
+      OPENPIX_WEBHOOK_SECRET: ${OPENPIX_WEBHOOK_SECRET:-}
     networks: [multidivulgadora, edge]
+
+  # ---- WhatsApp: Evolution API self-hosted (QR Code, grupos) ----
+  # Profile "whatsapp": NÃO sobe no deploy padrão. Para ligar, defina no
+  # .env da VPS EVOLUTION_API_KEY + EVOLUTION_DB_PASSWORD +
+  # EVOLUTION_WEBHOOK_SECRET (fortes, gerados lá) e COMPOSE_PROFILES=whatsapp,
+  # depois rode ./deploy.sh. Sem porta publicada: só o app alcança a
+  # Evolution pela rede interna; o QR Code chega ao navegador pelo nosso
+  # backend, nunca direto. Banco e Redis próprios (isolados do app).
+  evolution-api:
+    image: evoapicloud/evolution-api:v2.3.7
+    container_name: multidivulgadora-evolution
+    restart: unless-stopped
+    profiles: ["whatsapp"]
+    depends_on:
+      evolution-db:
+        condition: service_healthy
+      evolution-redis:
+        condition: service_started
+    environment:
+      SERVER_URL: http://evolution-api:8080
+      AUTHENTICATION_API_KEY: ${EVOLUTION_API_KEY:-}
+      AUTHENTICATION_EXPOSE_IN_FETCH_INSTANCES: "false"
+      DATABASE_ENABLED: "true"
+      DATABASE_PROVIDER: postgresql
+      DATABASE_CONNECTION_URI: postgresql://evolution:${EVOLUTION_DB_PASSWORD:-}@evolution-db:5432/evolution?schema=public
+      DATABASE_CONNECTION_CLIENT_NAME: evolution
+      DATABASE_SAVE_DATA_INSTANCE: "true"
+      CACHE_REDIS_ENABLED: "true"
+      CACHE_REDIS_URI: redis://evolution-redis:6379/6
+      CACHE_REDIS_PREFIX_KEY: evolution
+      CACHE_LOCAL_ENABLED: "false"
+    volumes:
+      - evolution_instances:/evolution/instances
+    networks: [multidivulgadora]
+  evolution-db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    profiles: ["whatsapp"]
+    environment:
+      POSTGRES_USER: evolution
+      POSTGRES_PASSWORD: ${EVOLUTION_DB_PASSWORD:-}
+      POSTGRES_DB: evolution
+    volumes:
+      - evolution_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U evolution -d evolution"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks: [multidivulgadora]
+  evolution-redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    profiles: ["whatsapp"]
+    # Sem senha e sem porta publicada: só existe na rede interna do compose.
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - evolution_redis:/data
+    networks: [multidivulgadora]
 volumes:
   # Nome fixo = o volume que o Compose v1 já criou na VPS. Sem isso, trocar
   # de versão do Compose poderia criar um volume novo e vazio (banco zerado).
   pgdata:
     name: multidivulgadora_pgdata
+  evolution_instances:
+  evolution_pgdata:
+  evolution_redis:
 networks:
   multidivulgadora:
   # Rede compartilhada com o nginx de borda (3D System). Criar uma vez na VPS:

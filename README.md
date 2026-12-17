@@ -19,7 +19,7 @@ Stack (a mesma do 3D System): **Node 20 vanilla, só a dependência `pg`, HTTP n
 | Solução de afiliados (banco de anúncios, grupo, comissão, acumulado) | Real a base — afiliados com comissão individual e número de grupo único, `ad_catalog`, vendas manuais com comissão calculada e snapshot, payouts manuais; **sem limite de plano nesta base**. Integração Shopee/TikTok/Mercado Livre ainda não: venda é registrada manual/importada (`external_order_id` único evita duplicar) |
 | IDs de afiliado, espelhamento, modo clone, SubID | Tabelas/rotas existem; integração de marketplace entra depois |
 | Conexão de IA do cliente (BYOK) + prompts pré-programados | Real — a chave fica cifrada (AES-256-GCM); sem conexão, `POST /api/posts/generate` usa o modelo local e responde `fallback:true` (nunca finge que foi IA) |
-| WhatsApp: conexões, grupos, fila (intervalo 1–30 min, fura-fila, horário de funcionamento) | Real a fila; o envio depende de `WHATSAPP_PROVIDER_URL` — **sem ele, os itens ficam em `queued` e nada é marcado como enviado** |
+| WhatsApp: conexões, grupos, fila (intervalo 1–30 min, fura-fila, horário de funcionamento) | Real — Evolution API self-hosted (QR Code, grupos); **sem `EVOLUTION_API_KEY`, os itens ficam em `queued` e nada é marcado como enviado** |
 | Link de pagamento | **Placeholder manual** — `POST /api/payment-links` aceita `manual_url` (status `active`) ou fica `awaiting_manual_link`. Nenhum link é gerado automaticamente e nenhum link falso é inventado |
 
 ### Zoop subagent — ponto de integração (estacionado)
@@ -122,7 +122,51 @@ Variáveis entre `{{chaves}}` (`{{produto}}`, `{{preco}}`, `{{link}}`, `{{subid}
 - **Queries parametrizadas** em tudo; corpo limitado a 1 MB; erros 500 genéricos (`Erro interno — tente novamente`), detalhe só no log.
 - **Rate limiting** em memória por IP: 10 req/min em `/auth/*`, em `POST /api/auth/register`, em `POST /api/auth/login` e em `POST /api/leads` (também no nginx).
 - **Cabeçalhos de segurança só no nginx** (para não duplicar).
-- **Fila honesta:** sem `WHATSAPP_PROVIDER_URL`, nada é marcado como enviado; fora do horário de funcionamento o item espera a próxima volta do worker (60s); o intervalo entre envios do grupo é respeitado (o item é reagendado, não descartado).
+- **Fila honesta:** sem `EVOLUTION_API_KEY` (e sem o provedor genérico antigo), nada é marcado como enviado; fora do horário de funcionamento o item espera a próxima volta do worker (60s); o intervalo entre envios do grupo é respeitado (o item é reagendado, não descartado).
+
+## WhatsApp via Evolution API (17/12/2026)
+
+Decisão do Rodrigo: **Evolution API self-hosted na VPS** (imagem
+`evoapicloud/evolution-api:v2.3.7`), conexão por QR Code e envio para
+grupos — a API oficial da Meta não posta em grupos. Cada conexão do
+lojista vira uma instância Evolution (`md-t<tenant>-c<conexão>`,
+`WHATSAPP-BAILEYS`); a chave global vive só no `.env` da VPS
+(`EVOLUTION_API_KEY`) e nunca chega ao navegador — o QR Code é entregue
+pelo nosso backend.
+
+Endpoints (sessão + CSRF; mutações só o dono da conta):
+`POST /api/whatsapp-connections/:id/connect` (cria a instância e devolve
+o QR em base64), `GET .../status`, `POST .../disconnect` (logout +
+delete da instância), `POST .../sync-groups` (importa os grupos do
+número até o limite do plano e reporta quantos ficaram fora). Webhook
+`POST /api/webhooks/evolution` (evento `CONNECTION_UPDATE`, segredo em
+`EVOLUTION_WEBHOOK_SECRET`) atualiza o status sem polling; a tela também
+faz polling como fallback. O worker da fila envia de verdade via
+`sendText` para o `group_jid`; sem conexão conectada o item continua na
+fila, erro respondido pela Evolution marca `failed` com motivo resumido
+e Evolution inalcançável mantém `queued` para a próxima volta.
+
+### Ligar na VPS
+
+1. Gere três segredos fortes **na VPS** (nunca no repo/chat):
+   `openssl rand -hex 32` para cada um.
+2. No `.env`: `EVOLUTION_API_KEY=`, `EVOLUTION_DB_PASSWORD=`,
+   `EVOLUTION_WEBHOOK_SECRET=` e `COMPOSE_PROFILES=whatsapp`.
+3. Rode `./deploy.sh` — sobem `evolution-api`, `evolution-db` (Postgres
+   próprio) e `evolution-redis`, só na rede interna do compose, **sem
+   porta pública**. Sessões persistem nos volumes
+   `evolution_instances`/`evolution_pgdata`/`evolution_redis`.
+4. No painel, cadastre a conexão, toque **Conectar** e escaneie o QR
+   Code com o WhatsApp do número (Aparelhos conectados). Depois
+   **Sincronizar grupos** e agende um post de teste.
+
+Sem `EVOLUTION_API_KEY`/`COMPOSE_PROFILES`, nada muda: conexões ficam
+"aguardando provedor" e a fila guarda os posts sem enviar.
+
+**Risco honesto:** é automação não-oficial (WhatsApp Web/Baileys).
+Disparo em massa pode banir o número. Recomendação ao lojista (também na
+tela): número dedicado para divulgação, intervalos entre envios
+respeitados e nada de mensagem para quem não pediu.
 
 ## Deploy na VPS Linux (HostGator)
 

@@ -79,9 +79,12 @@ CREATE TABLE IF NOT EXISTS whatsapp_connections (
   label TEXT NOT NULL,
   phone TEXT,
   provider TEXT NOT NULL DEFAULT 'evolution',
-  status TEXT NOT NULL DEFAULT 'disconnected' CHECK (status IN ('disconnected','connected','error')),
+  status TEXT NOT NULL DEFAULT 'disconnected' CHECK (status IN ('disconnected','connecting','connected','error')),
+  instance_name TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+CREATE UNIQUE INDEX IF NOT EXISTS idx_wa_connections_instance
+  ON whatsapp_connections(instance_name) WHERE instance_name IS NOT NULL AND instance_name <> '';
 CREATE TABLE IF NOT EXISTS whatsapp_groups (
   id SERIAL PRIMARY KEY,
   tenant_id INTEGER REFERENCES tenants(id) ON DELETE CASCADE,
