@@ -345,7 +345,11 @@ details.advanced summary{cursor:pointer;font-weight:800;font-size:16.5px;padding
     <div id="photo-share-msg" style="margin-top:10px"></div>
   </div>
 </div>
-<div class="card">
+<div class="card" id="ai-post-free-note" hidden>
+  <div class="card-head"><div><h2 data-p18n="aiFreeTitle">IA dos grupos nos planos pagos</h2><p class="sub" data-p18n="aiFreeText">Nos planos pagos, a IA responde perguntas nos grupos, modera spam e links de estranhos e gera os textos dos posts para você revisar e agendar. No plano Grátis você cria o anúncio manualmente e agenda no seu grupo normalmente.</p></div></div>
+  <button class="btn" type="button" data-goto="configuracoes" data-p18n="aiFreeCta">Ver planos e assinar</button>
+</div>
+<div class="card" id="ai-post-card">
   <div class="card-head"><div><h2 data-ai-posts-title>Agendar produto já cadastrado</h2><p class="sub" data-ai-posts-sub>Escolha um produto de <a href="#anuncios" data-goto="anuncios">Produtos</a>, os grupos e o horário. A IA gera o texto, você revisa e agenda.</p></div></div>
   <div id="ai-post-msg"></div>
   <form id="ai-post-form">
@@ -485,7 +489,11 @@ details.advanced summary{cursor:pointer;font-weight:800;font-size:16.5px;padding
 </section>
 
 <section id="ia" hidden>
-<div class="card">
+<div class="card" id="ai-free-upsell" hidden>
+  <div class="card-head"><div><h2 data-p18n="aiFreeTitle">IA dos grupos nos planos pagos</h2><p class="sub" data-p18n="aiFreeText">Nos planos pagos, a IA responde perguntas nos grupos, modera spam e links de estranhos e gera os textos dos posts para você revisar e agendar. No plano Grátis você cria o anúncio manualmente e agenda no seu grupo normalmente.</p></div></div>
+  <button class="btn" type="button" data-goto="configuracoes" data-p18n="aiFreeCta">Ver planos e assinar</button>
+</div>
+<div class="card" id="ai-kpi-card">
   <div class="card-head"><span class="card-ico hot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 4.6L18 9l-4.2 1.4L12 15l-1.8-4.6L6 9l4.2-1.4z"/><path d="M19 15l.8 2L22 18l-2.2 1L19 21l-.8-2L16 18l2.2-1z"/></svg></span>
   <div><h2 data-ai-title>IA dos grupos</h2><p class="sub"><a href="#configuracoes" data-goto="configuracoes">Configurar a IA →</a></p><p class="sub" data-ai-sub>A IA responde perguntas e modera spam nos grupos ativados em Configurações. Para criar e agendar anúncios, use <a href="#criar-anuncio" data-goto="criar-anuncio">Criar Anúncio</a>.</p></div></div>
   <div class="alert alert-warn"><span data-ai-warning>Envios em massa podem bloquear o número. Ative um grupo por vez, revise os posts e use um número dedicado. Para responder, a IA lê as mensagens do grupo; o histórico fica registrado.</span></div>
@@ -495,7 +503,7 @@ details.advanced summary{cursor:pointer;font-weight:800;font-size:16.5px;padding
     <div class="kpi"><div class="k-label" data-ai-kpi-moderations>Mensagens barradas hoje</div><div class="k-value" id="ai-kpi-moderations">—</div></div>
   </div>
 </div>
-<div class="card">
+<div class="card" id="ai-activity-card">
   <div class="card-head"><div><h2 data-ai-activity-title>Atividade da IA</h2><p class="sub" data-ai-activity-sub>Respostas e moderações recentes.</p></div></div>
   <h3 data-ai-replies-title>Perguntas e respostas</h3>
   <div class="table-wrap"><table><thead><tr><th>Grupo</th><th>Quem falou</th><th>Mensagem</th><th>Respondeu?</th><th>Quando</th></tr></thead>
@@ -548,7 +556,7 @@ details.advanced summary{cursor:pointer;font-weight:800;font-size:16.5px;padding
   <div id="recv-msg"></div>
   <div class="kpis" style="margin:14px 0">
     <div class="kpi hot"><div class="k-label" data-p18n="recvBalance">Saldo disponível</div><div class="k-value" id="recv-balance">—</div><div class="k-sub" id="recv-balance-note"></div></div>
-    <div class="kpi"><div class="k-label" data-p18n="recvFee">Taxa da plataforma</div><div class="k-value" id="recv-fee">—</div><div class="k-sub" data-p18n="recvFeeSub">de cada venda</div></div>
+    <div class="kpi"><div class="k-label" data-p18n="recvFee">Taxa da plataforma</div><div class="k-value" id="recv-fee">—</div><div class="k-sub" id="recv-fee-sub" data-p18n="recvFeeSub">de cada venda</div></div>
     <div class="kpi"><div class="k-label" data-p18n="recvWithdrawFee">Taxa pra sacar</div><div class="k-value" id="recv-withdraw-fee">—</div><div class="k-sub" data-p18n="recvWithdrawFeeSub">cada vez que você saca</div></div>
     <div class="kpi"><div class="k-label" data-p18n="recvSold">Total vendido</div><div class="k-value" id="recv-sold">—</div><div class="k-sub" id="recv-sold-sub"></div></div>
   </div>
@@ -641,7 +649,7 @@ details.advanced summary{cursor:pointer;font-weight:800;font-size:16.5px;padding
   <tbody id="credits-ledger"><tr><td colspan="4" class="mut">Um instante...</td></tr></tbody></table></div>
 </div>
 
-<div class="card">
+<div class="card" id="ai-groups-config-card">
   <div class="card-head"><div><h2 data-ai-groups-title>O que a IA faz em cada grupo</h2><p class="sub" data-ai-groups-sub>Ligue só o que você quiser, grupo por grupo. Se não souber, deixe como está: ele só avisa você.</p></div></div>
   <div id="ai-groups"><p class="mut">Um instante...</p></div>
   <div id="ai-conn-limits"></div>
@@ -715,7 +723,9 @@ const PLAN_NAMES={free:'Free',ini:'Iniciante',pro:'Pro',cre:'Creators',emp:'Empr
     csrf=d.csrf_token||'';
     $('tenant-name').textContent=(d.tenant&&d.tenant.name)||'Minha conta';
     $('user-line').textContent='Sua conta na Multi Divulgadora';
-    planName=PLAN_NAMES[d.tenant&&d.tenant.plan]||(d.tenant&&d.tenant.plan)||'Free';
+    currentPlanId=(d.tenant&&d.tenant.plan)||'free';
+    planName=PLAN_NAMES[currentPlanId]||currentPlanId||'Free';
+    renderAiFreeState();
     $('plan').textContent=planName;$('kpi-plan').textContent=planName;
     $('user-name').textContent=(d.user&&d.user.name)||'—';
     $('user-email').textContent=(d.user&&d.user.email)||'—';
@@ -757,7 +767,14 @@ function renderProviderAlert(){
   $('wa-provider-alert-text').innerHTML='<b>'+esc(tt('waWarning','Aviso:'))+'</b> '+esc(tt('waProviderOff','WhatsApp não conectado. As mensagens agendadas só serão enviadas após a conexão.'));
 }
 const QUEUE_STATUS={queued:['b-blue','Esperando a hora'],sent:['b-ok','Já saiu'],failed:['b-err','Não saiu'],skipped:['b-mut','Não saiu'],cancelled:['b-mut','Você cancelou']};
-let waConns=null,waGroups=null,waQueue=null,affRows=null,adRows=null,planName='—';
+let waConns=null,waGroups=null,waQueue=null,affRows=null,adRows=null,planName='—',currentPlanId='free';
+function isFreePlan(){return currentPlanId==='free';}
+function renderAiFreeState(){
+  const free=isFreePlan();
+  const show=(id,on)=>{const el=$(id);if(el)el.hidden=!on;};
+  show('ai-free-upsell',free);show('ai-kpi-card',!free);show('ai-activity-card',!free);
+  show('ai-groups-config-card',!free);show('ai-post-card',!free);show('ai-post-free-note',free);
+}
 async function loadWhatsApp(){await loadWaConns();await loadWaGroups();await loadWaQueue();if(typeof fillWaManage==='function')fillWaManage();}
 async function loadWaConns(){
   try{
@@ -875,7 +892,7 @@ document.addEventListener('click',async(ev)=>{
   try{
     if(cc){await openQrModal(Number(cc.dataset.connectConn));}
     else if(xd){if(!confirm(tt('waDisconnectConfirm','Desconectar esse número? As mensagens agendadas param de sair.')))return;xd.disabled=true;await api('/api/whatsapp-connections/'+xd.dataset.disconnectConn+'/disconnect',{method:'POST',body:'{}'});msg('wa-conn-msg',tt('waDisconnectedMsg','Número desconectado.'),true);await loadWaConns();}
-    else if(sg){sg.disabled=true;sg.textContent=tt('waSyncing','Trazendo seus grupos...');const r=await api('/api/whatsapp-connections/'+sg.dataset.syncConn+'/sync-groups',{method:'POST',body:'{}'});if(r.started){msg('wa-group-msg',tt('waSyncStarted','Estamos trazendo seus grupos. Pode demorar um pouquinho na primeira vez — a lista aparece sozinha aqui.'),true);let tries=0;const iv=setInterval(async()=>{tries++;await loadWaGroups();if(tries>=18)clearInterval(iv);},10000);}else{msg('wa-group-msg',tt('waSyncResult','Grupos sincronizados: {imported} novos, {updated} atualizados'+(r.skipped?', {skipped} fora do limite do plano':''),r),true);await loadWaGroups();loadWaQueue();await loadWaConns();}}
+    else if(sg){sg.disabled=true;sg.textContent=tt('waSyncing','Trazendo seus grupos...');const r=await api('/api/whatsapp-connections/'+sg.dataset.syncConn+'/sync-groups',{method:'POST',body:'{}'});if(r.started){let syncNote=tt('waSyncStarted','Estamos trazendo seus grupos. Pode demorar um pouquinho na primeira vez — a lista aparece sozinha aqui.');if(r.groups_limit&&waGroups&&waGroups.length>=r.groups_limit)syncNote+=tt('waSyncLimitNote',' Seu plano permite {n} grupo(s): grupos além do limite não entram. Assine um plano pago para importar mais.',{n:r.groups_limit});msg('wa-group-msg',syncNote,true);let tries=0;const iv=setInterval(async()=>{tries++;await loadWaGroups();if(tries>=18)clearInterval(iv);},10000);}else{msg('wa-group-msg',tt('waSyncResult','Grupos sincronizados: {imported} novos, {updated} atualizados'+(r.skipped?', {skipped} fora do limite do plano':''),r),true);await loadWaGroups();loadWaQueue();await loadWaConns();}}
     else if(dc){if(!confirm(tt('waDeleteConnConfirm','Apagar esse número? Seus grupos ficam sem número pra mandar mensagem.')))return;await api('/api/whatsapp-connections/'+dc.dataset.delConn,{method:'DELETE'});msg('wa-conn-msg',tt('waConnDeleted','Número apagado.'),true);await loadWaConns();loadWaGroups();}
     else if(dg){if(!confirm('Apagar esse grupo? As mensagens agendadas pra ele não vão sair.'))return;await api('/api/whatsapp-groups/'+dg.dataset.delGroup,{method:'DELETE'});msg('wa-group-msg','Grupo apagado.',true);await loadWaGroups();loadWaQueue();}
     else if(cq){if(!confirm('Essa mensagem não vai ser mandada. Tem certeza?'))return;await api('/api/queue/'+cq.dataset.cancelQueue+'/cancel',{method:'POST',body:'{}'});msg('wa-queue-msg','Pronto, essa mensagem não vai sair.',true);loadWaQueue();}
@@ -960,6 +977,9 @@ $('ai-provider').addEventListener('change',()=>adjustAiProviderFields(false));
 async function loadAi(){
   try{
     const d=await api('/api/ai/groups');
+    if(d.plan)currentPlanId=d.plan;
+    if(d.ai_groups_allowed===false)currentPlanId='free';
+    renderAiFreeState();
     aiGroups=d.groups||[];
     $('ai-kpi-replies').textContent=d.counters?d.counters.replies_today:'—';
     $('ai-kpi-messages').textContent=d.counters?d.counters.messages_today:'—';
@@ -1243,6 +1263,13 @@ async function loadReceiving(){
       ?tt('recvBalanceNote','já é seu')
       :tt('recvBalanceLocal','conta das suas vendas menos o que já sacou');
     $('recv-fee').textContent=Number(d.platform_fee_pct).toLocaleString('pt-BR')+'%';
+    const feeByPlan=d.platform_fee_by_plan||{};
+    const paidFees=Object.keys(feeByPlan).filter(k=>k!=='free').map(k=>Number(feeByPlan[k]));
+    if((d.plan||currentPlanId)==='free'&&paidFees.length){
+      $('recv-fee-sub').textContent=tt('recvFeeFreeNote','de cada venda — a maior taxa, no plano Grátis. Nos planos pagos ela cai para {min}% a {max}%.',{min:Math.min(...paidFees),max:Math.max(...paidFees)});
+    }else if(feeByPlan.free!==undefined){
+      $('recv-fee-sub').textContent=tt('recvFeePaidNote','de cada venda — no plano Grátis a taxa é {free}%.',{free:feeByPlan.free});
+    }
     $('recv-withdraw-fee').textContent=brl(d.withdrawal_fee_cents);
     $('recv-sold').textContent=d.ledger?brl(d.ledger.gross_cents):'—';
     $('recv-sold-sub').textContent=d.ledger?tt('recvSoldSub','{n} venda(s) · sua parte: {v}',{n:d.ledger.sales_count,v:brl(d.ledger.seller_cents)}):'';

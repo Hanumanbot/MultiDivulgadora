@@ -384,14 +384,14 @@ const mk1=MK.map(([n,u])=>`<div class="mlogo"><img src="${u}" alt="${n}"></div>`
 $('#mtrack').innerHTML=mk1+`<div style="display:contents" aria-hidden="true">${mk1.replace(/alt="[^"]*"/g,'alt=""')}</div>`;
 const feats=Array.from({length:24},(_,i)=>TT('feat'+(i+1)));
 $('#feats').innerHTML=feats.map((f,i)=>`<li${i>2?'':' class="nw"'}>${f}</li>`).join('');
-const base=['Gerador de ofertas sem limite','Links de afiliado automáticos','Imagens para Instagram','Vitrine personalizada','Promoções no WhatsApp'];
-const pro=['Tudo do Iniciante','Gestão de leads','Espelhamento e modo clone','Link preview','Filas e agendamento','Fura fila e marcar todos','Segmentação por nicho','SubID por marketplace','Respostas no Instagram'];
+const base=['Gerador de ofertas sem limite','IA dos grupos: respostas, moderação e posts','Taxa Pix de 7% por venda','Links de afiliado automáticos','Imagens para Instagram','Vitrine personalizada','Promoções no WhatsApp'];
+const pro=['Tudo do Iniciante','Gestão de leads','Espelhamento e modo clone','Link preview','Filas e agendamento','Fura fila e marcar todos','Segmentação por nicho','SubID por marketplace','Respostas no Instagram','Taxa Pix de 5% por venda'];
 const plans=[
- {k:'free',n:'Free',p:0,g:'1 grupo',f:['Post sob demanda','Links de afiliado automáticos','Vitrine básica'],b:'Começar grátis'},
+ {k:'free',n:'Free',p:0,g:'1 grupo',f:['Post sob demanda','Criação manual de anúncios e agendamento','Taxa Pix de 10% por venda — a maior entre os planos','IA dos grupos nos planos pagos','Links de afiliado automáticos','Vitrine básica'],b:'Começar grátis'},
  {k:'ini',n:'Iniciante',p:59.9,g:'Envio para 1 grupo',f:base},
  {k:'pro',n:'Pro',p:89.9,g:'Envio para 5 grupos',f:pro},
- {k:'cre',n:'Creators',p:149,g:'Envio para 15 grupos',f:['Tudo do Pro','Conexão extra por R$ 29,90'],hot:1},
- {k:'emp',n:'Empresarial',p:300,g:'De 25 a 300 grupos',f:['Tudo do Creators','2 números conectados','Infraestrutura dedicada','Consultoria de configuração'],from:1,b:'Falar com consultor'}
+ {k:'cre',n:'Creators',p:149,g:'Envio para 15 grupos',f:['Tudo do Pro','Conexão extra por R$ 29,90','Taxa Pix de 3% por venda'],hot:1},
+ {k:'emp',n:'Empresarial',p:300,g:'De 25 a 300 grupos',f:['Tudo do Creators','2 números conectados','Infraestrutura dedicada','Consultoria de configuração','Taxa Pix de 2% por venda'],from:1,b:'Falar com consultor'}
 ];
 let per='m';
 if(window.MDI18N&&MDI18N.currency==='USD'){plans.forEach(p=>{p.p=MDI18N.PLAN_PRICES_USD[p.k]||0;});}

@@ -28,15 +28,29 @@ O subagent de pagamentos (Zoop) foi estacionado pelo Rodrigo em 10/12/2026 e ser
 
 ## Planos
 
-| Plano | Preço | Grupos | Conexões | Revendedores |
-|---|---|---|---|---|
-| Free | R$ 0 | 1 | 1 | 0 |
-| Iniciante | R$ 59,90/mês | 1 | 1 | 0 |
-| Pro | R$ 89,90/mês | 5 | 2 | 5 |
-| Creators | R$ 149/mês | 15 | 3 | 20 |
-| Empresarial | a partir de R$ 300/mês | 25–300 | 5 | 100 |
+| Plano | Preço | Grupos | Conexões | Revendedores | Taxa Pix por venda | IA dos grupos |
+|---|---|---|---|---|---|---|
+| Free | R$ 0 | 1 | 1 | 0 | **10% (a maior)** | Não |
+| Iniciante | R$ 59,90/mês | 1 | 1 | 0 | 7% | Sim |
+| Pro | R$ 89,90/mês | 5 | 2 | 5 | 5% | Sim |
+| Creators | R$ 149/mês | 15 | 3 | 20 | 3% | Sim |
+| Empresarial | a partir de R$ 300/mês | 25–300 | 5 | 100 | 2% | Sim |
 
-Anual: −20% no valor mensal. Garantia: 7 dias. Link de pagamento IA em todos os planos. Marketplaces: Shopee, Amazon, Magalu, Mercado Livre, TikTok Shop, Shein, Natura, Avon. Suporte: WhatsApp +55 (27) 99516-2500. Empresa: **Multihub · CNPJ 24.865.916/0001-72**.
+Anual: −20% no valor mensal. Garantia: 7 dias. Link de pagamento Pix em todos os planos.
+
+**Regra do plano Grátis (decisão do Rodrigo, 22/12/2026):** taxa Pix maior
+(10%, cai para 7/5/3/2% nos pagos — `PLAN_PLATFORM_FEE_PCT`, fonte única,
+exposta em `GET /api/plans` e em Recebimentos), **somente 1 grupo** (vale
+para sincronizar, criar grupo pelo gerenciamento do WhatsApp, cadastrar
+grupo e agendar post; quem tem grupos além do limite após downgrade só
+agenda nos primeiros até o limite) e **sem acesso a controlar a IA dos
+grupos** — respostas automáticas, moderação e posts gerados por IA são
+bloqueados no servidor (`403 plan_upgrade_required`), inclusive no webhook
+de mensagens; a aba IA dos grupos mostra o recurso e convida a assinar.
+Criar anúncio manual e agendar continuam liberados no Grátis. A trava da
+criação de anúncio com IA/criativo está preparada atrás da constante
+`FREE_PLAN_AI_AD_CREATION_BLOCKED` (hoje `false`, aguardando decisão).
+Master/admin nunca é travado. Marketplaces: Shopee, Amazon, Magalu, Mercado Livre, TikTok Shop, Shein, Natura, Avon. Suporte: WhatsApp +55 (27) 99516-2500. Empresa: **Multihub · CNPJ 24.865.916/0001-72**.
 
 ## Estrutura
 
@@ -299,8 +313,9 @@ MIT
 
 ## IA de gerenciamento de grupos (posts, respostas e moderação)
 
-Seção **IA dos grupos** no painel. Tudo **desligado por padrão** e ligado
-grupo a grupo pelo lojista (`ai_posts_enabled`, `ai_replies_enabled`,
+Seção **IA dos grupos** no painel (planos pagos; no Grátis o servidor
+bloqueia ligar/controlar e a aba mostra o convite para assinar). Tudo
+**desligado por padrão** e ligado grupo a grupo pelo lojista (`ai_posts_enabled`, `ai_replies_enabled`,
 `ai_moderation_enabled` em `whatsapp_groups`; migração
 `db/migrate-ai-groups.sql`, também garantida em runtime).
 

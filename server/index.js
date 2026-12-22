@@ -135,6 +135,13 @@ const FEATURES_I18N = {
     'Respostas no Instagram': 'Instagram replies', 'Tudo do Pro': 'Everything in Pro',
     'Conexão extra por R$ 29,90': 'Extra connection available', 'Tudo do Creators': 'Everything in Creators',
     '2 números conectados': '2 connected numbers', 'Infraestrutura dedicada': 'Dedicated infrastructure',
+    'Criação manual de anúncios e agendamento': 'Manual ad creation and scheduling',
+    'Taxa Pix de 10% por venda — a maior entre os planos': '10% Pix fee per sale — the highest of all plans',
+    'IA dos grupos nos planos pagos': 'Group AI on paid plans',
+    'IA dos grupos: respostas, moderação e posts': 'Group AI: replies, moderation and posts',
+    'Taxa Pix de 7% por venda': '7% Pix fee per sale', 'Taxa Pix de 5% por venda': '5% Pix fee per sale',
+    'Taxa Pix de 3% por venda': '3% Pix fee per sale', 'Taxa Pix de 2% por venda': '2% Pix fee per sale',
+    'Link de pagamento Pix': 'Pix payment link',
     'Consultoria de configuração': 'Setup consulting',
   },
   es: {
@@ -148,7 +155,14 @@ const FEATURES_I18N = {
     'Segmentação por nicho': 'Segmentación por nicho', 'SubID por marketplace': 'SubID por marketplace',
     'Respostas no Instagram': 'Respuestas en Instagram', 'Tudo do Pro': 'Todo lo del Pro',
     'Conexão extra por R$ 29,90': 'Conexión extra disponible', 'Tudo do Creators': 'Todo lo de Creators',
-    '2 números conectados': '2 números conectados', 'Infraestrutura dedicada': 'Infraestructura dedicada',
+    '2 números conectados': '2 números conectados', 'Infraestructura dedicada': 'Infraestructura dedicada',
+    'Criação manual de anúncios e agendamento': 'Creación manual de anuncios y programación',
+    'Taxa Pix de 10% por venda — a maior entre os planos': 'Tarifa Pix del 10% por venta — la mayor de todos los planes',
+    'IA dos grupos nos planos pagos': 'IA de grupos en los planes pagos',
+    'IA dos grupos: respostas, moderação e posts': 'IA de grupos: respuestas, moderación y publicaciones',
+    'Taxa Pix de 7% por venda': 'Tarifa Pix del 7% por venta', 'Taxa Pix de 5% por venda': 'Tarifa Pix del 5% por venta',
+    'Taxa Pix de 3% por venda': 'Tarifa Pix del 3% por venta', 'Taxa Pix de 2% por venda': 'Tarifa Pix del 2% por venta',
+    'Link de pagamento Pix': 'Link de pago Pix',
     'Consultoria de configuração': 'Consultoría de configuración',
   },
 };
@@ -189,21 +203,32 @@ const pool = (Pool && DATABASE_URL) ? new Pool({ connectionString: DATABASE_URL,
 const PLANS = {
   free: { id: 'free', name: 'Free', price_monthly: 0, annual_discount_pct: 20, guarantee_days: 7,
     groups_limit: 1, connections_limit: 1, resellers_limit: 0,
-    features: ['Post sob demanda', 'Links de afiliado automáticos', 'Vitrine básica', 'Link de pagamento IA'] },
+    features: ['Post sob demanda', 'Criação manual de anúncios e agendamento', 'Taxa Pix de 10% por venda — a maior entre os planos', 'IA dos grupos nos planos pagos', 'Links de afiliado automáticos', 'Vitrine básica', 'Link de pagamento Pix'] },
   ini: { id: 'ini', name: 'Iniciante', price_monthly: 59.90, annual_discount_pct: 20, guarantee_days: 7,
     groups_limit: 1, connections_limit: 1, resellers_limit: 0,
-    features: ['Gerador de ofertas sem limite', 'Links de afiliado automáticos', 'Imagens para Instagram', 'Vitrine personalizada', 'Promoções no WhatsApp', 'Link de pagamento IA'] },
+    features: ['Gerador de ofertas sem limite', 'IA dos grupos: respostas, moderação e posts', 'Taxa Pix de 7% por venda', 'Links de afiliado automáticos', 'Imagens para Instagram', 'Vitrine personalizada', 'Promoções no WhatsApp', 'Link de pagamento Pix'] },
   pro: { id: 'pro', name: 'Pro', price_monthly: 89.90, annual_discount_pct: 20, guarantee_days: 7,
     groups_limit: 5, connections_limit: 2, resellers_limit: 5,
-    features: ['Tudo do Iniciante', 'Gestão de leads', 'Espelhamento e modo clone', 'Link preview', 'Filas e agendamento', 'Fura fila e marcar todos', 'Segmentação por nicho', 'SubID por marketplace', 'Respostas no Instagram', 'Link de pagamento IA'] },
+    features: ['Tudo do Iniciante', 'Gestão de leads', 'Espelhamento e modo clone', 'Link preview', 'Filas e agendamento', 'Fura fila e marcar todos', 'Segmentação por nicho', 'SubID por marketplace', 'Respostas no Instagram', 'Taxa Pix de 5% por venda', 'Link de pagamento Pix'] },
   cre: { id: 'cre', name: 'Creators', price_monthly: 149, annual_discount_pct: 20, guarantee_days: 7, popular: true,
     groups_limit: 15, connections_limit: 3, resellers_limit: 20,
-    features: ['Tudo do Pro', 'Conexão extra por R$ 29,90', 'Link de pagamento IA'] },
+    features: ['Tudo do Pro', 'Conexão extra por R$ 29,90', 'Taxa Pix de 3% por venda', 'Link de pagamento Pix'] },
   emp: { id: 'emp', name: 'Empresarial', price_monthly: 300, from_price: true, annual_discount_pct: 20, guarantee_days: 7,
     groups_limit: 300, connections_limit: 5, resellers_limit: 100,
-    features: ['Tudo do Creators', '2 números conectados', 'Infraestrutura dedicada', 'Consultoria de configuração', 'Link de pagamento IA'] },
+    features: ['Tudo do Creators', '2 números conectados', 'Infraestrutura dedicada', 'Consultoria de configuração', 'Taxa Pix de 2% por venda', 'Link de pagamento Pix'] },
 };
 function planOf(id) { return PLANS[id] || PLANS.free; }
+// Taxa da plataforma sobre a venda do produto, por plano (o restante do
+// split fica na conta principal). Decisão do Rodrigo (22/12/2026): o plano
+// Grátis tem a MAIOR taxa Pix e ela cai nos planos pagos — manter esta
+// ordem em qualquer tela/cálculo. Sobrescrevível por tenant pela área do
+// administrador (tenant_payment_accounts.platform_fee_pct).
+const PLAN_PLATFORM_FEE_PCT = { free: 10, ini: 7, pro: 5, cre: 3, emp: 2 };
+// Trava PREPARADA, ainda desligada: se o Rodrigo decidir que a criação de
+// anúncio com IA/criativo (foto→anúncio, criativo, vídeo) também não entra
+// no Grátis, basta virar para true. Hoje o Grátis cria anúncio manual e
+// agenda normalmente, e a criação com IA segue liberada (créditos/chave).
+const FREE_PLAN_AI_AD_CREATION_BLOCKED = false;
 function planPrice(p, period) {
   if (!p.price_monthly) return 0;
   const v = period === 'annual' ? p.price_monthly * 0.8 : p.price_monthly;
@@ -1023,8 +1048,54 @@ async function checkPlanLimit(session, kind) {
   const map = { groups: ['whatsapp_groups', plan.groups_limit, 'grupos'], connections: ['whatsapp_connections', plan.connections_limit, 'conexões de WhatsApp'], resellers: ['resellers', plan.resellers_limit, 'revendedores'] };
   const [table, limit, label] = map[kind];
   const r = await query(`SELECT count(*)::int AS n FROM ${table} WHERE tenant_id=$1`, [session.tenantId]);
-  if (r.rows[0].n >= limit) return `Limite do plano ${plan.name} atingido: no máximo ${limit} ${label}. Faça upgrade de plano para adicionar mais.`;
+  if (r.rows[0].n >= limit) {
+    if (kind === 'groups' && plan.id === 'free') return 'O plano Grátis permite somente 1 grupo. Assine um plano pago para adicionar mais grupos.';
+    return `Limite do plano ${plan.name} atingido: no máximo ${limit} ${label}. Faça upgrade de plano para adicionar mais.`;
+  }
   return null;
+}
+// Regra do plano Grátis (Rodrigo, 22/12/2026): taxa Pix maior (acima),
+// somente 1 grupo e sem acesso a controlar a IA dos grupos (respostas
+// automáticas, moderação e posts gerados por IA). Criar anúncio manual e
+// agendar continuam liberados. Master/admin nunca é travado (a sessão do
+// admin já entra como plano Empresarial, e is_admin é conferido à parte).
+function isFreePlanSession(session) {
+  if (!session || session.is_admin) return false;
+  const plan = session.tenant && session.tenant.plan;
+  return !plan || plan === 'free' || !PLANS[plan];
+}
+const AI_GROUPS_UPGRADE_ERROR = 'A IA dos grupos — respostas automáticas, moderação e posts gerados por IA — está disponível nos planos pagos. Assine um plano para ativar.';
+function sendPlanUpgrade(res, error, feature) {
+  return send(res, 403, { error, code: 'plan_upgrade_required', feature });
+}
+function freePlanAiAdCreationBlocked(session) {
+  return FREE_PLAN_AI_AD_CREATION_BLOCKED && isFreePlanSession(session);
+}
+// O grupo está dentro do limite do plano? Vale para agendar: quem já tem
+// grupos além do limite (ex.: downgrade para o Grátis) só agenda nos
+// primeiros grupos até o limite; o restante pede upgrade.
+async function groupWithinPlanLimit(session, groupId) {
+  if (session.is_admin) return true;
+  const limit = planOf(session.tenant && session.tenant.plan).groups_limit;
+  const r = await query('SELECT id FROM whatsapp_groups WHERE tenant_id=$1 ORDER BY id ASC LIMIT $2',
+    [session.tenantId, limit]);
+  return r.rows.some((g) => Number(g.id) === Number(groupId));
+}
+function groupLimitUpgradeError(session) {
+  const plan = planOf(session.tenant && session.tenant.plan);
+  if (plan.id === 'free') return 'O plano Grátis permite somente 1 grupo. Assine um plano pago para agendar nos demais grupos.';
+  return `Seu plano ${plan.name} permite ${plan.groups_limit} grupos. Faça upgrade de plano para agendar nos demais grupos.`;
+}
+// Webhook não tem sessão: o plano vem do tenant dono da conexão. Tenant do
+// master/admin (usuário com e-mail admin) nunca é travado.
+async function tenantAiGroupsAllowed(tenantId) {
+  const r = await query(
+    'SELECT t.plan, EXISTS (SELECT 1 FROM users u WHERE u.tenant_id=t.id AND lower(u.email) = ANY($2::text[])) AS has_admin'
+    + ' FROM tenants t WHERE t.id=$1',
+    [tenantId, Array.from(ADMIN_EMAILS)]);
+  if (!r.rows.length) return false;
+  if (r.rows[0].has_admin) return true;
+  return !!PLANS[r.rows[0].plan] && r.rows[0].plan !== 'free';
 }
 
 // ---------- IA: chamada ao provedor do cliente (BYOK) ----------
@@ -1281,10 +1352,6 @@ const PHOTO_MAX_BYTES = 8 * 1024 * 1024;
 const VIDEO_MAX_BYTES = 32 * 1024 * 1024;
 const VIDEO_POLL_MS = Math.max(200, Number(process.env.VIDEO_POLL_MS || 15000) || 15000);
 const VIDEO_TIMEOUT_MS = 30 * 60 * 1000;
-// Taxa da plataforma sobre a venda do produto, por plano (o restante do
-// split fica na conta principal). Sobrescrevível por tenant pela área do
-// administrador (tenant_payment_accounts.platform_fee_pct).
-const PLAN_PLATFORM_FEE_PCT = { free: 10, ini: 7, pro: 5, cre: 3, emp: 2 };
 // Taxa de saque cobrada do lojista (markup sobre o custo Woovi de R$ 1,00
 // por saque de subconta). Sobrescrevível por tenant / por env.
 const DEFAULT_WITHDRAWAL_FEE_CENTS = Math.max(0,
@@ -2530,6 +2597,7 @@ async function processGroupMessage(instanceName, msg) {
   if (!gr.rows.length) return;
   const group = gr.rows[0];
   if (!group.ai_replies_enabled && !group.ai_moderation_enabled) return; // desligado: nem registra
+  if (!(await tenantAiGroupsAllowed(conn.tenant_id))) return; // Grátis: IA dos grupos não responde nem modera
   const ins = await query(
     'INSERT INTO group_messages (tenant_id, connection_id, group_id, group_jid, participant_jid, participant_name, wa_message_id, direction, body, status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING RETURNING id',
     [conn.tenant_id, conn.id, group.id, msg.remoteJid, msg.participant, msg.pushName || null, msg.id || null, 'in', msg.text, 'received']);
@@ -2647,6 +2715,7 @@ async function handle(req, res) {
         currency: region.currency, billing_period: period,
         annual_discount_pct: pl.annual_discount_pct, guarantee_days: pl.guarantee_days,
         groups_limit: pl.groups_limit, connections_limit: pl.connections_limit, resellers_limit: pl.resellers_limit,
+        platform_fee_pct: PLAN_PLATFORM_FEE_PCT[pl.id], ai_groups_allowed: pl.id !== 'free',
         features: pl.features.map((f) => (FEATURES_I18N[region.lang] || {})[f] || f), popular: !!pl.popular, from_price: !!pl.from_price,
         annual_total: monthlyFull ? Math.round(monthlyFull * 0.8 * 12 * 100) / 100 : 0,
       };
@@ -3760,6 +3829,7 @@ async function handle(req, res) {
 
       // Foto -> anúncio editável (visão BYOK). Sem IA: erro honesto.
       if (p === '/api/ads/from-photo/analyze' && method === 'POST') {
+        if (freePlanAiAdCreationBlocked(req.session)) return sendPlanUpgrade(res, 'A criação de anúncio com IA está disponível nos planos pagos. No Grátis, crie o anúncio manualmente e agende normalmente.', 'ai_ad_creation');
         const body = await readJson(req, 16 * 1024 * 1024);
         const photo = parsePhotoInput(body);
         if (photo.error) return send(res, 400, { error: photo.error });
@@ -3934,6 +4004,9 @@ async function handle(req, res) {
         return send(res, 200, { media: r.rows.map(mediaPublic) });
       }
       const adCreativeMatch = p.match(/^\/api\/ads\/(\d+)\/creative$/);
+      if (adCreativeMatch && method === 'POST' && freePlanAiAdCreationBlocked(req.session)) {
+        return sendPlanUpgrade(res, 'A criação de anúncio com IA está disponível nos planos pagos. No Grátis, crie o anúncio manualmente e agende normalmente.', 'ai_ad_creation');
+      }
       if (adCreativeMatch && method === 'POST') {
         const body = await readJson(req, 256 * 1024);
         const adR = await query('SELECT * FROM ad_catalog WHERE id=$1 AND tenant_id=$2', [adCreativeMatch[1], tid]);
@@ -3951,6 +4024,9 @@ async function handle(req, res) {
         } catch (e) { return send(res, 502, { error: e.message }); }
       }
       const adVideoMatch = p.match(/^\/api\/ads\/(\d+)\/video$/);
+      if (adVideoMatch && method === 'POST' && freePlanAiAdCreationBlocked(req.session)) {
+        return sendPlanUpgrade(res, 'A criação de anúncio com IA está disponível nos planos pagos. No Grátis, crie o anúncio manualmente e agende normalmente.', 'ai_ad_creation');
+      }
       if (adVideoMatch && method === 'POST') {
         const body = await readJson(req, 256 * 1024);
         const adR = await query('SELECT * FROM ad_catalog WHERE id=$1 AND tenant_id=$2', [adVideoMatch[1], tid]);
@@ -4059,7 +4135,9 @@ async function handle(req, res) {
             subaccount_name: account.subaccount_name, status: account.status,
             status_detail: account.status_detail,
           } : null,
+          plan: plan || 'free',
           platform_fee_pct: platformFeePctFor(plan, account),
+          platform_fee_by_plan: PLAN_PLATFORM_FEE_PCT,
           withdrawal_fee_cents: withdrawalFeeFor(account),
           balance_cents: balance, balance_error: balanceError,
           ledger, withdrawals: withdrawals.rows, sales: sales.rows,
@@ -4634,7 +4712,7 @@ async function handle(req, res) {
         if (status !== 'connected') return send(res, 409, { error: 'Número não conectado — escaneie o QR Code e tente de novo.' });
         // Buscar grupos pode demorar minutos na primeira vez: roda em
         // segundo plano e responde já, senão o nginx corta em 502.
-        if (syncingConnections.has(conn.id)) return send(res, 202, { started: true, already: true });
+        if (syncingConnections.has(conn.id)) return send(res, 202, { started: true, already: true, groups_limit: req.session.is_admin ? null : planOf(req.session.tenant.plan).groups_limit });
         syncingConnections.add(conn.id);
         const tenantId = req.session.tenantId;
         const limit = req.session.is_admin ? Infinity : planOf(req.session.tenant.plan).groups_limit;
@@ -4666,7 +4744,7 @@ async function handle(req, res) {
           console.error('[whatsapp] sync grupos falhou conexão', conn.id, e.status || '', e.message);
         } finally { syncingConnections.delete(conn.id); }
         })();
-        return send(res, 202, { started: true });
+        return send(res, 202, { started: true, groups_limit: Number.isFinite(limit) ? limit : null });
       }
     } catch (e) {
       console.error('[whatsapp] ação falhou:', action, e.status || '', e.message);
@@ -4810,6 +4888,8 @@ async function handle(req, res) {
         return send(res, 200, { ok: true });
       }
       if (action === 'group-create') {
+        const lim = await checkPlanLimit(req.session, 'groups');
+        if (lim) return sendPlanUpgrade(res, lim, 'groups');
         const subject = String(body.subject || '').trim().slice(0, 100);
         if (!subject) return send(res, 400, { error: 'Dê um nome ao grupo.' });
         const participants = (Array.isArray(body.participants) ? body.participants : [])
@@ -5018,6 +5098,7 @@ async function handle(req, res) {
       const content = typeof body.content === 'string' ? body.content.trim() : '';
       const interval = body.interval_minutes === undefined ? 5 : Number(body.interval_minutes);
       if (!isInt(groupId) || !(await refBelongs('whatsapp_groups', groupId, req.session.tenantId))) return send(res, 400, { error: 'Grupo não encontrado ou de outra conta' });
+      if (!(await groupWithinPlanLimit(req.session, groupId))) return sendPlanUpgrade(res, groupLimitUpgradeError(req.session), 'groups');
       if (body.post_id !== undefined && body.post_id !== null && !(await refBelongs('posts', body.post_id, req.session.tenantId))) return send(res, 400, { error: 'Post não encontrado ou de outra conta' });
       if (content.length < 1 || content.length > 4000) return send(res, 400, { error: 'Conteúdo inválido (1 a 4000 caracteres)' });
       if (!Number.isInteger(interval) || interval < 1 || interval > 30) return send(res, 400, { error: 'Intervalo inválido (1 a 30 minutos)' });
@@ -5081,7 +5162,7 @@ async function handle(req, res) {
         + " (SELECT count(*)::int FROM moderation_events WHERE tenant_id=$1 AND created_at >= date_trunc('day', now())) AS moderations_today",
         [req.session.tenantId]);
       const ai = await tenantAi(req.session.tenantId);
-      return send(res, 200, { groups: groups.rows, connections: conns.rows, counters: counters.rows[0], ai_configured: !!ai });
+      return send(res, 200, { groups: groups.rows, connections: conns.rows, counters: counters.rows[0], ai_configured: !!ai, ai_groups_allowed: !isFreePlanSession(req.session), plan: req.session.tenant && req.session.tenant.plan });
     } catch (e) { return serverError(res, e); }
   }
   const aiGroupMatch = p.match(/^\/api\/ai\/groups\/(\d+)$/);
@@ -5103,6 +5184,14 @@ async function handle(req, res) {
       if (!cur.rows.length) return send(res, 404, { error: 'Grupo não encontrado' });
       const g = cur.rows[0];
       const pick = (key, fallback) => (body[key] === undefined ? fallback : body[key]);
+      // Grátis não liga a IA dos grupos (desligar continua permitido, para
+      // quem fez downgrade com a IA ligada conseguir desligar).
+      if (isFreePlanSession(req.session)
+        && (!!pick('ai_posts_enabled', g.ai_posts_enabled)
+          || !!pick('ai_replies_enabled', g.ai_replies_enabled)
+          || !!pick('ai_moderation_enabled', g.ai_moderation_enabled))) {
+        return sendPlanUpgrade(res, AI_GROUPS_UPGRADE_ERROR, 'ai_groups');
+      }
       const r = await query(
         'UPDATE whatsapp_groups SET ai_posts_enabled=$1, ai_replies_enabled=$2, ai_moderation_enabled=$3, ai_instructions=$4, ai_forbidden_words=$5, ai_moderation_action=$6, ai_reply_cooldown_minutes=$7 WHERE id=$8 AND tenant_id=$9 RETURNING ' + AI_GROUP_COLS,
         [!!pick('ai_posts_enabled', g.ai_posts_enabled), !!pick('ai_replies_enabled', g.ai_replies_enabled),
@@ -5126,6 +5215,7 @@ async function handle(req, res) {
   if (aiConnMatch && (method === 'PUT' || method === 'PATCH')) {
     if (!requireDb(res)) return;
     if (req.session.role !== 'owner' && !req.session.is_admin) return send(res, 403, { error: 'Só o dono da conta pode configurar a IA' });
+    if (isFreePlanSession(req.session)) return sendPlanUpgrade(res, AI_GROUPS_UPGRADE_ERROR, 'ai_groups');
     try {
       await ensureWhatsappSchema();
       const body = await readJson(req);
@@ -5139,6 +5229,7 @@ async function handle(req, res) {
   }
   if (p === '/api/ai/posts/preview' && method === 'POST') {
     if (!requireDb(res)) return;
+    if (isFreePlanSession(req.session)) return sendPlanUpgrade(res, AI_GROUPS_UPGRADE_ERROR, 'ai_groups');
     try {
       await ensureWhatsappSchema();
       const body = await readJson(req);
@@ -5200,6 +5291,7 @@ async function handle(req, res) {
   }
   if (p === '/api/ai/posts/schedule' && method === 'POST') {
     if (!requireDb(res)) return;
+    if (isFreePlanSession(req.session)) return sendPlanUpgrade(res, AI_GROUPS_UPGRADE_ERROR, 'ai_groups');
     try {
       await ensureWhatsappSchema();
       const body = await readJson(req);
@@ -5218,6 +5310,7 @@ async function handle(req, res) {
         if (mediaCheck.error) return send(res, 400, { error: mediaCheck.error });
         const g = await query('SELECT id, ai_posts_enabled FROM whatsapp_groups WHERE id=$1 AND tenant_id=$2', [it.group_id, req.session.tenantId]);
         if (!g.rows.length) return send(res, 400, { error: 'Grupo não encontrado nesta conta' });
+        if (!(await groupWithinPlanLimit(req.session, it.group_id))) return sendPlanUpgrade(res, groupLimitUpgradeError(req.session), 'groups');
         if (!g.rows[0].ai_posts_enabled) return send(res, 409, { error: 'Posts com IA desligados neste grupo' });
         let scheduled = new Date();
         if (it.scheduled_at) { const d = new Date(it.scheduled_at); if (!Number.isNaN(d.getTime())) scheduled = d; }
