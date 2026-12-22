@@ -71,6 +71,33 @@ footer a{color:#1E3A8A}
 <button class="btn" type="button" id="aff-entry-pay" style="margin-top:12px;border:0;cursor:pointer">Pagar taxa de entrada com Pix</button>
 <div id="aff-entry-result" style="margin-top:12px"></div>
 </div>
+<div style="border:1px solid #dbe4fb;border-radius:12px;padding:16px;margin-bottom:16px">
+<h2 style="font-size:19px">Recebimentos</h2>
+<p class="mut" id="aff-recv-note">Carregando...</p>
+<div class="grid" id="aff-recv-kpis" style="margin:14px 0"></div>
+<form id="aff-pix-form">
+<label for="aff-pix-key" style="display:block;font-weight:700;font-size:14px;margin:10px 0 6px">Sua chave Pix</label>
+<input id="aff-pix-key" type="text" required autocomplete="off" placeholder="CPF, CNPJ, e-mail, telefone ou chave aleatória" style="width:100%;min-height:48px;padding:10px 12px;border:1px solid #c9d3ee;border-radius:10px;font:16px Manrope,sans-serif">
+<label for="aff-pix-type" style="display:block;font-weight:700;font-size:14px;margin:10px 0 6px">Tipo da chave</label>
+<select id="aff-pix-type" style="width:100%;min-height:48px;padding:10px 12px;border:1px solid #c9d3ee;border-radius:10px;font:16px Manrope,sans-serif">
+<option value="">Detectar automaticamente</option>
+<option value="cpf">CPF</option>
+<option value="cnpj">CNPJ</option>
+<option value="email">E-mail</option>
+<option value="phone">Telefone</option>
+<option value="random">Chave aleatória</option>
+</select>
+<button class="btn" type="submit" style="margin-top:14px;border:0;cursor:pointer">Salvar chave Pix</button>
+</form>
+<div id="aff-withdraw-box" hidden style="margin-top:18px">
+<label for="aff-withdraw-amount" style="display:block;font-weight:700;font-size:14px;margin:10px 0 6px">Valor do saque (R$)</label>
+<input id="aff-withdraw-amount" type="text" inputmode="decimal" placeholder="Deixe vazio para sacar tudo" style="width:100%;min-height:48px;padding:10px 12px;border:1px solid #c9d3ee;border-radius:10px;font:16px Manrope,sans-serif">
+<p class="note" id="aff-withdraw-preview" style="margin-top:10px"></p>
+<button class="btn" type="button" id="aff-withdraw" style="margin-top:10px;border:0;cursor:pointer">Sacar para chave Pix</button>
+</div>
+<h2 style="font-size:17px;margin-top:18px">Seus saques</h2>
+<div id="aff-withdrawals"><p class="mut">Nenhum saque ainda.</p></div>
+</div>
 <h2 style="font-size:19px">Seus produtos (mais vendidos primeiro)</h2>
 <div id="aff-mix"><p class="mut">Carregando...</p></div>
 <h2 style="font-size:19px;margin-top:20px">Suas vendas</h2>
@@ -84,6 +111,7 @@ footer a{color:#1E3A8A}
   const brl=c=>'R$ '+(Number(c||0)/100).toLocaleString('pt-BR',{minimumFractionDigits:2});
   const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   let csrf='';
+  const tt=(k,fallback)=>{try{const v=window.MDI18N?MDI18N.t(k):null;return v&&v!==k?v:fallback;}catch(e){return fallback;}};
   function show(text,ok){const m=$('aff-msg');m.textContent=text;m.style.display='block';m.style.background=ok?'#e7f7ec':'#fdecec';m.style.color=ok?'#14532d':'#8a1f1f';}
   async function api(path,opts){
     const r=await fetch(path,Object.assign({headers:{'Content-Type':'application/json','X-CSRF-Token':csrf}},opts||{}));
@@ -100,10 +128,13 @@ footer a{color:#1E3A8A}
       +'Grupo '+(a.group_number??'—')+' · Comissão '+Number(a.commission_pct).toLocaleString('pt-BR')+'%'
       +(a.status==='pending_payment'?' · aguardando taxa de entrada':'');
     const kpi=(label,value)=>'<div class="step"><b>'+esc(label)+'</b><p style="font-size:22px;color:#121a36">'+esc(value)+'</p></div>';
-    $('aff-kpis').innerHTML=kpi('A receber',brl(a.receivable_cents))
+    const recvBalance=d.receiving?(d.receiving.balance_cents!==null&&d.receiving.balance_cents!==undefined?d.receiving.balance_cents:(d.receiving.ledger?d.receiving.ledger.estimated_balance_cents:0)):0;
+    $('aff-kpis').innerHTML=kpi(tt('affRecvBalance','Saldo disponível'),brl(recvBalance))
+      +kpi('A receber',brl(a.receivable_cents))
       +kpi('Pendente',brl(a.commission_pending_cents))
       +kpi('Já pago',brl(a.paid_total_cents))
       +kpi('Acumulado',brl(a.commission_accumulated_cents));
+    renderReceiving(d.receiving);
     if(d.entry_fee&&d.entry_fee.required){
       $('aff-entry').hidden=false;
       $('aff-entry-text').textContent='Para ativar sua conta de afiliado, pague a taxa única de '
@@ -113,8 +144,49 @@ footer a{color:#1E3A8A}
       ? '<ul>'+d.product_mix.map(m=>'<li><b>'+esc(m.product_title)+'</b> — '+m.sales_count+' venda(s), '+brl(m.total_sold_cents)+' vendidos, comissão '+brl(m.commission_cents)+'</li>').join('')+'</ul>'
       : '<p class="mut">Nenhuma venda ainda. Divulgue os anúncios nos seus grupos para começar.</p>';
     $('aff-sales').innerHTML=d.sales.length
-      ? '<ul>'+d.sales.map(s=>'<li>'+esc(s.product_title)+' — '+brl(s.sale_amount_cents)+' · comissão '+brl(s.commission_cents)+' · '+esc(s.status)+'</li>').join('')+'</ul>'
+      ? '<ul>'+d.sales.map(s=>'<li>'+esc(s.product_title)+' — '+brl(s.sale_amount_cents)+' · comissão '+brl(s.commission_cents)+' · '+esc(s.status)+(s.commission_paid_via==='balance'?' · '+tt('affRecvViaBalance','no seu saldo'):'')+'</li>').join('')+'</ul>'
       : '<p class="mut">Nenhuma venda registrada ainda.</p>';
+  }
+  let recvData=null;
+  function renderReceiving(recv){
+    recvData=recv||null;
+    if(!recv){$('aff-recv-note').textContent=tt('affRecvUnavailable','Recebimentos indisponíveis no momento.');return;}
+    const balance=recv.balance_cents!==null&&recv.balance_cents!==undefined?recv.balance_cents:(recv.ledger?recv.ledger.estimated_balance_cents:0);
+    $('aff-recv-note').textContent=recv.note||'';
+    const kpi=(label,value)=>'<div class="step"><b>'+esc(label)+'</b><p style="font-size:22px;color:#121a36">'+esc(value)+'</p></div>';
+    $('aff-recv-kpis').innerHTML=kpi(tt('affRecvBalance','Saldo disponível'),brl(balance))
+      +kpi(tt('affRecvWithdrawFee','Taxa de saque'),brl(recv.withdrawal_fee_cents))
+      +kpi(tt('affRecvStatus','Situação'),recv.account?(recv.account.status==='active'?tt('affRecvActive','Ativo'):tt('affRecvPending','Pendente')):tt('affRecvNoKey','Sem chave Pix'));
+    if(recv.account&&recv.account.pix_key&&!$('aff-pix-key').value)$('aff-pix-key').value=recv.account.pix_key;
+    if(recv.account&&recv.account.pix_key_type)$('aff-pix-type').value=recv.account.pix_key_type;
+    $('aff-withdraw-box').hidden=!(recv.account&&recv.account.status==='active');
+    updateWithdrawPreview();
+    const statusLabel={requested:tt('affRecvStRequested','solicitado'),fee_debited:tt('affRecvStFeeDebited','aguardando nova tentativa'),sent:tt('affRecvStSent','enviado'),failed:tt('affRecvStFailed','não concluído')};
+    $('aff-withdrawals').innerHTML=recv.withdrawals&&recv.withdrawals.length
+      ? '<ul>'+recv.withdrawals.map(w=>'<li>'+brl(w.net_cents)+' · '+esc(statusLabel[w.status]||w.status)
+        +(w.status==='fee_debited'?' <button type="button" data-aff-retry="'+w.id+'" style="border:1px solid #1E3A8A;background:#fff;color:#1E3A8A;border-radius:8px;padding:4px 10px;cursor:pointer;font:700 14px Manrope,sans-serif">'+tt('affRecvRetry','Tentar de novo')+'</button>':'')
+        +'</li>').join('')+'</ul>'
+      : '<p class="mut">'+tt('affRecvNoWithdrawals','Nenhum saque ainda.')+'</p>';
+    document.querySelectorAll('[data-aff-retry]').forEach(btn=>btn.addEventListener('click',async()=>{
+      btn.disabled=true;
+      try{const d=await api('/api/affiliate-auth/receiving/withdrawals/'+btn.dataset.affRetry+'/retry',{method:'POST',body:'{}'});show(d.note||tt('affRecvWithdrawSent','Saque enviado.'),true);await loadDash();}
+      catch(err){show(err.message);btn.disabled=false;}
+    }));
+  }
+  function withdrawAmountCents(){
+    const raw=$('aff-withdraw-amount').value.trim().replace(/\./g,'').replace(',','.');
+    if(!raw)return null;
+    const n=Math.round(Number(raw)*100);
+    return Number.isInteger(n)&&n>0?n:NaN;
+  }
+  function updateWithdrawPreview(){
+    const el=$('aff-withdraw-preview');if(!el||!recvData)return;
+    const balance=recvData.balance_cents!==null&&recvData.balance_cents!==undefined?recvData.balance_cents:(recvData.ledger?recvData.ledger.estimated_balance_cents:0);
+    const amount=withdrawAmountCents()||balance;
+    const fee=Number(recvData.withdrawal_fee_cents||0);
+    el.textContent=amount>fee
+      ? tt('affRecvPreview','Você saca')+' '+brl(amount)+' · '+tt('affRecvWithdrawFee','Taxa de saque')+' '+brl(fee)+' · '+tt('affRecvYouReceive','você recebe')+' '+brl(amount-fee)
+      : tt('affRecvPreviewLow','O valor precisa ser maior que a taxa de saque de')+' '+brl(fee)+'.';
   }
   async function loadDash(){
     try{renderDash(await api('/api/affiliate-auth/me'));return true;}
@@ -168,6 +240,29 @@ footer a{color:#1E3A8A}
         +'<p class="note">'+esc(d.note||'A ativação é automática após a confirmação do Pix.')+'</p>';
       const iv=setInterval(async()=>{if(await loadDash()){const el=$('aff-entry');if(el.hidden)clearInterval(iv);}},10000);
       setTimeout(()=>clearInterval(iv),10*60*1000);
+    }catch(err){show(err.message);}finally{btn.disabled=false;}
+  });
+  $('aff-pix-form').addEventListener('submit',async e=>{
+    e.preventDefault();
+    try{
+      const d=await api('/api/affiliate-auth/receiving',{method:'PUT',body:JSON.stringify({pix_key:$('aff-pix-key').value.trim(),pix_key_type:$('aff-pix-type').value||undefined})});
+      show(d.note||tt('affRecvKeySaved','Chave Pix salva.'),true);
+      await loadDash();
+    }catch(err){show(err.message);}
+  });
+  $('aff-withdraw-amount').addEventListener('input',updateWithdrawPreview);
+  $('aff-withdraw').addEventListener('click',async()=>{
+    const btn=$('aff-withdraw');btn.disabled=true;
+    try{
+      const amount=withdrawAmountCents();
+      if(Number.isNaN(amount))throw new Error(tt('affRecvAmountInvalid','Informe um valor de saque válido.'));
+      const body=amount?{amount_cents:amount}:{};
+      const preview=await api('/api/affiliate-auth/receiving/withdraw',{method:'POST',body:JSON.stringify(body)});
+      if(preview.confirm_required&&!confirm(preview.note))return;
+      const d=await api('/api/affiliate-auth/receiving/withdraw',{method:'POST',body:JSON.stringify(Object.assign({},body,{confirm:true,amount_cents:preview.amount_cents}))});
+      show(d.note||tt('affRecvWithdrawSent','Saque enviado.'),true);
+      $('aff-withdraw-amount').value='';
+      await loadDash();
     }catch(err){show(err.message);}finally{btn.disabled=false;}
   });
   $('aff-logout').addEventListener('click',async()=>{

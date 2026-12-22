@@ -295,7 +295,18 @@
       feat18: "Link preview", feat19: "SubID por marketplace",
       feat20: "Gestão de leads", feat21: "Intervalos personalizados",
       feat22: "Horário de funcionamento", feat23: "Vitrine (página de ofertas)",
-      feat24: "Respostas automáticas no Instagram"
+      feat24: "Respostas automáticas no Instagram",
+      affRecvBalance: 'Saldo disponível', affRecvWithdrawFee: 'Taxa de saque',
+      affRecvStatus: 'Situação', affRecvActive: 'Ativo', affRecvPending: 'Pendente',
+      affRecvNoKey: 'Sem chave Pix', affRecvViaBalance: 'no seu saldo',
+      affRecvUnavailable: 'Recebimentos indisponíveis no momento.',
+      affRecvStRequested: 'solicitado', affRecvStFeeDebited: 'aguardando nova tentativa',
+      affRecvStSent: 'enviado', affRecvStFailed: 'não concluído', affRecvRetry: 'Tentar de novo',
+      affRecvNoWithdrawals: 'Nenhum saque ainda.', affRecvPreview: 'Você saca',
+      affRecvYouReceive: 'você recebe',
+      affRecvPreviewLow: 'O valor precisa ser maior que a taxa de saque de',
+      affRecvKeySaved: 'Chave Pix salva.', affRecvWithdrawSent: 'Saque enviado.',
+      affRecvAmountInvalid: 'Informe um valor de saque válido.'
     },
     en: {
       subscribe: 'Subscribe now', startFree: 'Start free', login: 'Log in',
@@ -564,7 +575,18 @@
       feat18: "Link preview", feat19: "SubID per marketplace",
       feat20: "Lead management", feat21: "Custom intervals",
       feat22: "Operating hours", feat23: "Storefront (offers page)",
-      feat24: "Automatic Instagram replies"
+      feat24: "Automatic Instagram replies",
+      affRecvBalance: 'Available balance', affRecvWithdrawFee: 'Withdrawal fee',
+      affRecvStatus: 'Status', affRecvActive: 'Active', affRecvPending: 'Pending',
+      affRecvNoKey: 'No Pix key', affRecvViaBalance: 'in your balance',
+      affRecvUnavailable: 'Payments are unavailable right now.',
+      affRecvStRequested: 'requested', affRecvStFeeDebited: 'awaiting retry',
+      affRecvStSent: 'sent', affRecvStFailed: 'not completed', affRecvRetry: 'Try again',
+      affRecvNoWithdrawals: 'No withdrawals yet.', affRecvPreview: 'You withdraw',
+      affRecvYouReceive: 'you receive',
+      affRecvPreviewLow: 'The amount must be higher than the withdrawal fee of',
+      affRecvKeySaved: 'Pix key saved.', affRecvWithdrawSent: 'Withdrawal sent.',
+      affRecvAmountInvalid: 'Enter a valid withdrawal amount.'
     },
     es: {
       subscribe: 'Suscribirse ahora', startFree: 'Empezar gratis', login: 'Entrar',
@@ -833,7 +855,18 @@
       feat18: "Vista previa del enlace", feat19: "SubID por marketplace",
       feat20: "Gestión de leads", feat21: "Intervalos personalizados",
       feat22: "Horario de funcionamiento", feat23: "Vitrina (página de ofertas)",
-      feat24: "Respuestas automáticas en Instagram"
+      feat24: "Respuestas automáticas en Instagram",
+      affRecvBalance: 'Saldo disponible', affRecvWithdrawFee: 'Tarifa de retiro',
+      affRecvStatus: 'Situación', affRecvActive: 'Activo', affRecvPending: 'Pendiente',
+      affRecvNoKey: 'Sin clave Pix', affRecvViaBalance: 'en tu saldo',
+      affRecvUnavailable: 'Cobros no disponibles en este momento.',
+      affRecvStRequested: 'solicitado', affRecvStFeeDebited: 'esperando nuevo intento',
+      affRecvStSent: 'enviado', affRecvStFailed: 'no completado', affRecvRetry: 'Intentar de nuevo',
+      affRecvNoWithdrawals: 'Ningún retiro todavía.', affRecvPreview: 'Retiras',
+      affRecvYouReceive: 'recibes',
+      affRecvPreviewLow: 'El valor debe ser mayor que la tarifa de retiro de',
+      affRecvKeySaved: 'Clave Pix guardada.', affRecvWithdrawSent: 'Retiro enviado.',
+      affRecvAmountInvalid: 'Ingresa un valor de retiro válido.'
     }
   };
 
@@ -918,7 +951,12 @@
       "Envio para 5 grupos": "Send to 5 groups",
       "Envio para 15 grupos": "Send to 15 groups",
       "De 25 a 300 grupos": "25 to 300 groups",
-      "Link de pagamento IA": "AI payment link"
+      "Link de pagamento IA": "AI payment link",
+      'Recebimentos': 'Payments', 'Sua chave Pix': 'Your Pix key', 'Tipo da chave': 'Key type',
+      'Detectar automaticamente': 'Detect automatically', 'Telefone': 'Phone',
+      'Chave aleatória': 'Random key', 'Salvar chave Pix': 'Save Pix key',
+      'Valor do saque (R$)': 'Withdrawal amount (R$)', 'Sacar para chave Pix': 'Withdraw to Pix key',
+      'Seus saques': 'Your withdrawals', 'Nenhum saque ainda.': 'No withdrawals yet.'
     },
     es: {
       'Para quem é': 'Para quién es', 'Como funciona': 'Cómo funciona', 'Multipoderes': 'Superpoderes',
@@ -987,7 +1025,12 @@
       "Envio para 1 grupo": "Envío a 1 grupo",
       "Envio para 5 grupos": "Envío a 5 grupos",
       "Envio para 15 grupos": "Envío a 15 grupos",
-      "De 25 a 300 grupos": "De 25 a 300 grupos"
+      "De 25 a 300 grupos": "De 25 a 300 grupos",
+      'Recebimentos': 'Cobros', 'Sua chave Pix': 'Tu clave Pix', 'Tipo da chave': 'Tipo de clave',
+      'Detectar automaticamente': 'Detectar automáticamente', 'Telefone': 'Teléfono',
+      'Chave aleatória': 'Clave aleatoria', 'Salvar chave Pix': 'Guardar clave Pix',
+      'Valor do saque (R$)': 'Valor del retiro (R$)', 'Sacar para chave Pix': 'Retirar a la clave Pix',
+      'Seus saques': 'Tus retiros', 'Nenhum saque ainda.': 'Ningún retiro todavía.'
     }
   };
 

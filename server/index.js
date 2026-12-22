@@ -663,7 +663,98 @@ async function ensureProductSchema() {
   await ensureAffiliateSchema();
   await ensurePhotoAdSchema();
   await pool.query("-- Pacote Produto (17/12/2026): login do afiliado, taxa de entrada com\n-- split, cr\u00e9ditos de IA por plano e recupera\u00e7\u00e3o de senha.\n-- Idempotente nos 3 lugares: db/init.sql, db/migrate-product.sql e\n-- ensureProductSchema() em server/index.js.\n\n-- Afiliado ganha senha pr\u00f3pria e status de taxa de entrada pendente.\nALTER TABLE affiliates ADD COLUMN IF NOT EXISTS password_hash TEXT;\nALTER TABLE affiliates ADD COLUMN IF NOT EXISTS entry_fee_amount_cents INTEGER\n  CHECK (entry_fee_amount_cents IS NULL OR entry_fee_amount_cents >= 0);\nALTER TABLE affiliates ADD COLUMN IF NOT EXISTS entry_fee_paid_at TIMESTAMPTZ;\nALTER TABLE affiliates DROP CONSTRAINT IF EXISTS affiliates_status_check;\nALTER TABLE affiliates ADD CONSTRAINT affiliates_status_check\n  CHECK (status IN ('active','paused','pending_payment'));\n\n-- Tokens de uso \u00fanico (convite do afiliado e recupera\u00e7\u00e3o de senha).\n-- S\u00f3 o hash SHA-256 do token fica no banco; o token puro nunca \u00e9 logado.\nCREATE TABLE IF NOT EXISTS auth_tokens (\n  id SERIAL PRIMARY KEY,\n  purpose TEXT NOT NULL CHECK (purpose IN ('affiliate_invite','password_reset')),\n  tenant_id INTEGER REFERENCES tenants(id) ON DELETE CASCADE,\n  user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,\n  affiliate_id INTEGER REFERENCES affiliates(id) ON DELETE CASCADE,\n  token_hash TEXT NOT NULL UNIQUE,\n  expires_at TIMESTAMPTZ NOT NULL,\n  used_at TIMESTAMPTZ,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT now()\n);\nCREATE INDEX IF NOT EXISTS idx_auth_tokens_lookup\n  ON auth_tokens(purpose, token_hash);\n\n-- Sess\u00e3o do afiliado: separada da sess\u00e3o do lojista (cookie pr\u00f3prio).\nCREATE TABLE IF NOT EXISTS affiliate_sessions (\n  id SERIAL PRIMARY KEY,\n  token_hash TEXT NOT NULL UNIQUE,\n  affiliate_id INTEGER NOT NULL REFERENCES affiliates(id) ON DELETE CASCADE,\n  tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,\n  expires_at TIMESTAMPTZ NOT NULL,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT now()\n);\nCREATE INDEX IF NOT EXISTS idx_affiliate_sessions_token\n  ON affiliate_sessions(token_hash);\n\n-- Cobran\u00e7a da taxa de entrada do afiliado: conta Woovi da Multi com split\n-- para a subconta do lojista (mesmo desenho dos produtos).\nCREATE TABLE IF NOT EXISTS affiliate_entry_charges (\n  id SERIAL PRIMARY KEY,\n  tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,\n  affiliate_id INTEGER NOT NULL REFERENCES affiliates(id) ON DELETE CASCADE,\n  correlation_id TEXT NOT NULL UNIQUE,\n  payment_link_url TEXT,\n  br_code TEXT,\n  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),\n  platform_fee_pct NUMERIC(6,2),\n  platform_fee_cents INTEGER NOT NULL DEFAULT 0 CHECK (platform_fee_cents >= 0),\n  seller_amount_cents INTEGER NOT NULL DEFAULT 0 CHECK (seller_amount_cents >= 0),\n  subaccount_pix_key TEXT,\n  status TEXT NOT NULL DEFAULT 'pending'\n    CHECK (status IN ('pending','paid','cancelled','expired')),\n  paid_at TIMESTAMPTZ,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),\n  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()\n);\nCREATE INDEX IF NOT EXISTS idx_aff_entry_charges_affiliate\n  ON affiliate_entry_charges(affiliate_id, created_at DESC);\n\n-- Cr\u00e9ditos de IA por plano (desenho aprovado em 13/12/2026).\n-- Saldo em lotes: inclu\u00eddos do plano (n\u00e3o acumulam, renovam por m\u00eas;\n-- Free = 25 uma \u00fanica vez) e pacotes comprados (validade de 90 dias).\nCREATE TABLE IF NOT EXISTS ai_credit_accounts (\n  tenant_id INTEGER PRIMARY KEY REFERENCES tenants(id) ON DELETE CASCADE,\n  included_period TEXT,\n  included_granted INTEGER NOT NULL DEFAULT 0 CHECK (included_granted >= 0),\n  free_granted BOOLEAN NOT NULL DEFAULT false,\n  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()\n);\nCREATE TABLE IF NOT EXISTS ai_credit_lots (\n  id SERIAL PRIMARY KEY,\n  tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,\n  source TEXT NOT NULL CHECK (source IN ('included','purchased')),\n  amount INTEGER NOT NULL CHECK (amount > 0),\n  remaining INTEGER NOT NULL CHECK (remaining >= 0),\n  period TEXT,\n  reference TEXT UNIQUE,\n  expires_at TIMESTAMPTZ,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT now()\n);\nCREATE INDEX IF NOT EXISTS idx_ai_credit_lots_tenant\n  ON ai_credit_lots(tenant_id, source, expires_at);\nCREATE TABLE IF NOT EXISTS ai_credit_ledger (\n  id SERIAL PRIMARY KEY,\n  tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,\n  kind TEXT NOT NULL CHECK (kind IN\n    ('included_grant','purchase','debit','expire','adjustment')),\n  credits INTEGER NOT NULL,\n  balance_after INTEGER NOT NULL,\n  description TEXT,\n  reference TEXT UNIQUE,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT now()\n);\nCREATE INDEX IF NOT EXISTS idx_ai_credit_ledger_tenant\n  ON ai_credit_ledger(tenant_id, created_at DESC);\n-- Reserva antes de gerar; d\u00e9bito s\u00f3 no sucesso (commit), falha libera.\nCREATE TABLE IF NOT EXISTS ai_credit_reservations (\n  id SERIAL PRIMARY KEY,\n  tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,\n  credits INTEGER NOT NULL CHECK (credits > 0),\n  kind TEXT NOT NULL,\n  status TEXT NOT NULL DEFAULT 'reserved'\n    CHECK (status IN ('reserved','committed','released')),\n  reference TEXT NOT NULL UNIQUE,\n  expires_at TIMESTAMPTZ NOT NULL,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),\n  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()\n);\nCREATE INDEX IF NOT EXISTS idx_ai_credit_reservations_tenant\n  ON ai_credit_reservations(tenant_id, status);\n-- Compra de pacote de cr\u00e9ditos (Pix OpenPix ou cart\u00e3o Stripe); o webhook\n-- confirmado credita o lote, idempotente por (provider, external_id).\nCREATE TABLE IF NOT EXISTS ai_credit_purchases (\n  id SERIAL PRIMARY KEY,\n  tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,\n  provider TEXT NOT NULL CHECK (provider IN ('stripe','openpix')),\n  external_id TEXT NOT NULL,\n  pack TEXT NOT NULL,\n  credits INTEGER NOT NULL CHECK (credits > 0),\n  currency TEXT NOT NULL,\n  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),\n  status TEXT NOT NULL DEFAULT 'pending'\n    CHECK (status IN ('pending','paid','failed','cancelled','expired')),\n  paid_at TIMESTAMPTZ,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),\n  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),\n  UNIQUE (provider, external_id)\n);\nCREATE INDEX IF NOT EXISTS idx_ai_credit_purchases_tenant\n  ON ai_credit_purchases(tenant_id, created_at DESC);\n\n-- V\u00eddeo gerado com cr\u00e9ditos da plataforma: reserva ligada \u00e0 m\u00eddia para\n-- debitar s\u00f3 quando o v\u00eddeo fica pronto (falha libera a reserva).\nALTER TABLE ad_media ADD COLUMN IF NOT EXISTS credit_reservation_id INTEGER\n  REFERENCES ai_credit_reservations(id) ON DELETE SET NULL;\nALTER TABLE ad_media ADD COLUMN IF NOT EXISTS credit_cost INTEGER\n  CHECK (credit_cost IS NULL OR credit_cost >= 0);\nALTER TABLE ad_media ADD COLUMN IF NOT EXISTS funding TEXT\n  CHECK (funding IS NULL OR funding IN ('byok','credits'));\n");
+  await ensureAffiliatePaymentSchema();
   productSchemaReady = true;
+  return true;
+}
+
+// Afiliados nos recebimentos: DDL idêntico a db/migrate-affiliate-payments.sql.
+let affiliatePaymentSchemaReady = false;
+async function ensureAffiliatePaymentSchema() {
+  if (affiliatePaymentSchemaReady) return true;
+  if (!pool) return false;
+  await ensureAffiliateSchema();
+  await ensurePhotoAdSchema();
+  await pool.query(`-- Afiliados nos recebimentos (22/12/2026): o afiliado cadastra a própria
+-- chave Pix e ganha uma subconta na conta da plataforma, igual ao lojista.
+-- Na venda de produto atribuída pelo group_number, a comissão dele entra
+-- direto na divisão do pagamento (lojista + afiliado + plataforma) quando
+-- a subconta está ativa; sem chave ativa, a comissão segue o registro
+-- manual atual. Idempotente nos 3 lugares: db/init.sql,
+-- db/migrate-affiliate-payments.sql e ensureAffiliatePaymentSchema() em
+-- server/index.js. Para o cliente é Recebimentos/saldo/saque — o nome do
+-- provedor não aparece na interface.
+
+CREATE TABLE IF NOT EXISTS affiliate_payment_accounts (
+  affiliate_id INTEGER PRIMARY KEY REFERENCES affiliates(id) ON DELETE CASCADE,
+  tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  pix_key TEXT,
+  pix_key_type TEXT,
+  subaccount_name TEXT,
+  woovi_subaccount_id TEXT,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','active','error')),
+  status_detail TEXT,
+  withdrawal_fee_cents INTEGER CHECK (withdrawal_fee_cents IS NULL OR withdrawal_fee_cents >= 0),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_aff_pay_accounts_tenant
+  ON affiliate_payment_accounts(tenant_id, affiliate_id);
+
+-- Saques do afiliado para a própria chave Pix, mesmo desenho do lojista:
+-- a taxa de saque é debitada antes do líquido; se o saque falhar depois
+-- do débito, status 'fee_debited' e a nova tentativa não debita de novo.
+CREATE TABLE IF NOT EXISTS affiliate_withdrawals (
+  id SERIAL PRIMARY KEY,
+  tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  affiliate_id INTEGER NOT NULL REFERENCES affiliates(id) ON DELETE CASCADE,
+  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+  fee_cents INTEGER NOT NULL DEFAULT 0 CHECK (fee_cents >= 0),
+  net_cents INTEGER NOT NULL CHECK (net_cents > 0),
+  pix_key TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'requested'
+    CHECK (status IN ('requested','fee_debited','sent','failed')),
+  detail TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_aff_withdrawals_affiliate
+  ON affiliate_withdrawals(affiliate_id, created_at DESC);
+
+-- Divisão em três na cobrança de produto: seller_amount_cents (lojista) +
+-- affiliate_amount_cents (comissão do afiliado) + platform_fee_cents
+-- (plataforma) = amount_cents. affiliate_amount_cents = 0 quando o
+-- afiliado não tem subconta ativa (comissão manual, como hoje).
+ALTER TABLE product_payment_charges
+  ADD COLUMN IF NOT EXISTS affiliate_id INTEGER REFERENCES affiliates(id) ON DELETE SET NULL;
+ALTER TABLE product_payment_charges
+  ADD COLUMN IF NOT EXISTS affiliate_commission_pct NUMERIC(6,2);
+ALTER TABLE product_payment_charges
+  ADD COLUMN IF NOT EXISTS affiliate_amount_cents INTEGER NOT NULL DEFAULT 0
+  CHECK (affiliate_amount_cents >= 0);
+ALTER TABLE product_payment_charges
+  ADD COLUMN IF NOT EXISTS affiliate_pix_key TEXT;
+ALTER TABLE product_payment_charges
+  ADD COLUMN IF NOT EXISTS commission_base_cents INTEGER
+  CHECK (commission_base_cents IS NULL OR commission_base_cents >= 0);
+
+ALTER TABLE product_sales
+  ADD COLUMN IF NOT EXISTS affiliate_amount_cents INTEGER NOT NULL DEFAULT 0;
+
+-- Como a comissão foi paga: 'balance' = caiu no saldo do afiliado na
+-- divisão do pagamento (ou foi marcada como paga pelo saldo, sem
+-- transferência inventada); 'manual' = registro manual do lojista.
+ALTER TABLE affiliate_sales
+  ADD COLUMN IF NOT EXISTS commission_paid_via TEXT
+  CHECK (commission_paid_via IS NULL OR commission_paid_via IN ('manual','balance'));
+ALTER TABLE affiliate_sales
+  ADD COLUMN IF NOT EXISTS commission_paid_at TIMESTAMPTZ;
+
+ALTER TABLE affiliate_payouts DROP CONSTRAINT IF EXISTS affiliate_payouts_method_check;
+ALTER TABLE affiliate_payouts ADD CONSTRAINT affiliate_payouts_method_check
+  CHECK (method IN ('zoop','manual','pix','outro','balance'));
+`);
+  affiliatePaymentSchemaReady = true;
   return true;
 }
 
@@ -976,14 +1067,19 @@ function validCommissionPct(v) {
   const n = typeof v === 'string' ? Number(v.replace(',', '.')) : Number(v);
   return Number.isFinite(n) && n >= 0 && n <= 100 ? Math.round(n * 100) / 100 : null;
 }
-// Acumulado por afiliado: venda cancelada sai de tudo; a receber é a comissão
-// acumulada (não cancelada) menos o já pago registrado em affiliate_payouts.
+// Acumulado por afiliado: venda cancelada sai de tudo. Já pago = payouts
+// manuais + comissão que caiu no saldo do afiliado na divisão do pagamento
+// (commission_paid_via='balance'); payout method='balance' é só o registro
+// de conciliação da marcação manual e não conta duas vezes. A receber é o
+// que o lojista ainda deve por fora do saldo.
 const AFFILIATE_TOTALS_SQL = `
   (SELECT count(*)::int FROM affiliate_sales s WHERE s.affiliate_id=a.id AND s.status<>'cancelled') AS sales_count,
   (SELECT COALESCE(sum(s.sale_amount_cents),0)::bigint FROM affiliate_sales s WHERE s.affiliate_id=a.id AND s.status<>'cancelled') AS total_sold_cents,
   (SELECT COALESCE(sum(s.commission_cents),0)::bigint FROM affiliate_sales s WHERE s.affiliate_id=a.id AND s.status<>'cancelled') AS commission_accumulated_cents,
   (SELECT COALESCE(sum(s.commission_cents),0)::bigint FROM affiliate_sales s WHERE s.affiliate_id=a.id AND s.status='pending') AS commission_pending_cents,
-  (SELECT COALESCE(sum(p.amount_cents),0)::bigint FROM affiliate_payouts p WHERE p.affiliate_id=a.id) AS paid_total_cents`;
+  (SELECT COALESCE(sum(s.commission_cents),0)::bigint FROM affiliate_sales s WHERE s.affiliate_id=a.id AND s.status='paid' AND s.commission_paid_via='balance') AS commission_balance_cents,
+  ((SELECT COALESCE(sum(p.amount_cents),0)::bigint FROM affiliate_payouts p WHERE p.affiliate_id=a.id AND p.method<>'balance')
+   + (SELECT COALESCE(sum(s.commission_cents),0)::bigint FROM affiliate_sales s WHERE s.affiliate_id=a.id AND s.status='paid' AND s.commission_paid_via='balance')) AS paid_total_cents`;
 function affiliateRow(row) {
   const accumulated = Number(row.commission_accumulated_cents || 0);
   const hasAccess = !!row.password_hash;
@@ -995,6 +1091,7 @@ function affiliateRow(row) {
     total_sold_cents: Number(row.total_sold_cents || 0),
     commission_accumulated_cents: accumulated,
     commission_pending_cents: Number(row.commission_pending_cents || 0),
+    commission_balance_cents: Number(row.commission_balance_cents || 0),
     paid_total_cents: paid,
     receivable_cents: Math.max(accumulated - paid, 0),
     has_access: hasAccess,
@@ -1741,7 +1838,7 @@ async function startVideoGeneration({ tenantId, plan, ad, productId, prompt, dur
 // --- Woovi/OpenPix: subconta, split, saldo e saque (conta da Multi) ---
 async function wooviRequest(method, pathName, body) {
   if (!OPENPIX_APP_ID) {
-    const err = new Error('OpenPix/Woovi da plataforma não configurada (OPENPIX_APP_ID) — nenhuma cobrança foi feita.');
+    const err = new Error('Recebimentos ainda não estão ativos — nenhuma cobrança foi feita.');
     err.code = 'openpix_not_configured';
     throw err;
   }
@@ -1753,14 +1850,15 @@ async function wooviRequest(method, pathName, body) {
       body: body === undefined ? undefined : JSON.stringify(body),
     }, 30000);
   } catch (e) {
-    const err = new Error('Woovi inalcançável no momento — tente novamente em instantes.');
+    const err = new Error('Recebimentos indisponíveis no momento — tente novamente em instantes.');
     err.code = 'woovi_unreachable';
     throw err;
   }
   const data = await r.json().catch(() => ({}));
   if (!r.ok) {
     const detail = String((data && (data.error || data.message)) || '').slice(0, 220);
-    const err = new Error(('Woovi retornou HTTP ' + r.status + (detail ? ': ' + detail : '')).slice(0, 320));
+    const cleanDetail = detail.replace(/woovi|openpix/gi, 'recebimentos');
+    const err = new Error(('Recebimentos retornou HTTP ' + r.status + (cleanDetail ? ': ' + cleanDetail : '')).slice(0, 320));
     err.status = r.status;
     err.woovi = true;
     throw err;
@@ -1807,7 +1905,7 @@ function validPixKey(key, type) {
 async function ensureSubaccount(tenantId, tenantName) {
   const account = await paymentAccount(tenantId);
   if (!account || !account.pix_key) {
-    const err = new Error('Cadastre sua chave Pix em Recebimentos para criar sua subconta e gerar links de pagamento.');
+    const err = new Error('Cadastre sua chave Pix em Recebimentos para gerar links de pagamento.');
     err.code = 'pix_key_missing';
     throw err;
   }
@@ -1832,7 +1930,7 @@ async function ensureSubaccount(tenantId, tenantName) {
       } catch (_) { /* cai no erro abaixo */ }
     }
     const detail = e.code === 'openpix_not_configured' ? e.message
-      : e.message + ' Se a mensagem for de funcionalidade não habilitada, o split/subconta precisa ser habilitado pelo suporte da Woovi na conta da Multi.';
+      : e.message + ' Se a mensagem for de funcionalidade não habilitada, os recebimentos precisam ser habilitados na conta da Multi.';
     await query("UPDATE tenant_payment_accounts SET status='error', status_detail=$1, updated_at=now() WHERE tenant_id=$2",
       [detail.slice(0, 500), tenantId]).catch(() => {});
     const err = new Error(detail);
@@ -1863,6 +1961,117 @@ async function localLedger(tenantId) {
     estimated_balance_cents: Math.max(0, Number(s.seller) - Number(out.rows[0].total)),
   };
 }
+// --- Recebimentos do afiliado: mesma estrutura do lojista ---
+// A subconta do afiliado fica na conta da plataforma, identificada pela
+// chave Pix dele. Para o afiliado é saldo/saque em Recebimentos.
+async function affiliatePaymentAccount(affiliateId, tenantId) {
+  await ensureAffiliatePaymentSchema();
+  const r = await query(
+    'SELECT * FROM affiliate_payment_accounts WHERE affiliate_id=$1 AND tenant_id=$2',
+    [affiliateId, tenantId]);
+  return r.rows[0] || null;
+}
+async function ensureAffiliateSubaccount(affiliateId, tenantId, affiliateName) {
+  const account = await affiliatePaymentAccount(affiliateId, tenantId);
+  if (!account || !account.pix_key) {
+    const err = new Error('Cadastre sua chave Pix em Recebimentos para ativar seu saldo.');
+    err.code = 'pix_key_missing';
+    throw err;
+  }
+  if (account.status === 'active') return account;
+  const name = account.subaccount_name || affiliateName || ('Afiliado ' + affiliateId);
+  try {
+    const data = await wooviRequest('POST', '/api/v1/subaccount', { name, pixKey: account.pix_key });
+    const sub = (data && (data.subaccount || data.subAccount)) || data || {};
+    const subId = String(sub.id || sub.globalID || account.pix_key);
+    const r = await query(
+      "UPDATE affiliate_payment_accounts SET status='active', woovi_subaccount_id=$1, subaccount_name=$2, status_detail=NULL, updated_at=now() WHERE affiliate_id=$3 AND tenant_id=$4 RETURNING *",
+      [subId, name, affiliateId, tenantId]);
+    return r.rows[0];
+  } catch (e) {
+    if (e.woovi && (e.status === 400 || e.status === 409)) {
+      try {
+        await wooviRequest('GET', '/api/v1/subaccount/' + encodeURIComponent(account.pix_key));
+        const r = await query(
+          "UPDATE affiliate_payment_accounts SET status='active', woovi_subaccount_id=$1, status_detail=NULL, updated_at=now() WHERE affiliate_id=$2 AND tenant_id=$3 RETURNING *",
+          [account.pix_key, affiliateId, tenantId]);
+        return r.rows[0];
+      } catch (_) { /* cai no erro abaixo */ }
+    }
+    const detail = e.code === 'openpix_not_configured' ? e.message
+      : e.message + ' Se a mensagem for de funcionalidade não habilitada, os recebimentos precisam ser habilitados na conta da Multi.';
+    await query("UPDATE affiliate_payment_accounts SET status='error', status_detail=$1, updated_at=now() WHERE affiliate_id=$2 AND tenant_id=$3",
+      [detail.slice(0, 500), affiliateId, tenantId]).catch(() => {});
+    const err = new Error(detail);
+    err.code = e.code || 'subaccount_failed';
+    throw err;
+  }
+}
+// Taxa de saque do afiliado: override dele, senão a configurada para a loja,
+// senão o padrão da plataforma — a mesma taxa configurável do lojista.
+async function affiliateWithdrawalFeeCents(affiliateAccount, tenantId) {
+  if (affiliateAccount && affiliateAccount.withdrawal_fee_cents !== null
+      && affiliateAccount.withdrawal_fee_cents !== undefined) {
+    return Number(affiliateAccount.withdrawal_fee_cents);
+  }
+  const tenantAccount = await paymentAccount(tenantId).catch(() => null);
+  return withdrawalFeeFor(tenantAccount);
+}
+// Estimativa local do saldo do afiliado: comissão que caiu no saldo pela
+// divisão do pagamento (venda com external_order_id 'md:...') menos os
+// saques já debitados/enviados. O saldo consultado no provedor, quando
+// disponível, é a fonte oficial; esta estimativa é o fallback rotulado.
+async function affiliateLocalLedger(affiliateId, tenantId) {
+  const credited = await query(
+    `SELECT COALESCE(sum(commission_cents),0)::bigint AS total, count(*)::int AS n
+       FROM affiliate_sales
+      WHERE affiliate_id=$1 AND tenant_id=$2 AND status='paid'
+        AND commission_paid_via='balance' AND (external_order_id LIKE 'md:%' OR external_order_id LIKE 'woovi:%')`,
+    [affiliateId, tenantId]);
+  const out = await query(
+    `SELECT COALESCE(sum(amount_cents),0)::bigint AS total FROM affiliate_withdrawals
+      WHERE affiliate_id=$1 AND tenant_id=$2 AND status IN ('fee_debited','sent')`,
+    [affiliateId, tenantId]);
+  const creditedCents = Number(credited.rows[0].total);
+  const withdrawnCents = Number(out.rows[0].total);
+  return {
+    credited_cents: creditedCents,
+    credited_sales_count: Number(credited.rows[0].n),
+    withdrawn_cents: withdrawnCents,
+    estimated_balance_cents: Math.max(0, creditedCents - withdrawnCents),
+  };
+}
+async function affiliateReceiving(affiliateId, tenantId) {
+  await ensureAffiliatePaymentSchema();
+  const account = await affiliatePaymentAccount(affiliateId, tenantId);
+  const ledger = await affiliateLocalLedger(affiliateId, tenantId);
+  let balance = null; let balanceError = null;
+  if (account && account.pix_key && account.status === 'active' && OPENPIX_APP_ID) {
+    try { balance = await subaccountBalanceCents(account); }
+    catch (e) { balanceError = e.message; }
+  }
+  const withdrawals = await query(
+    `SELECT id, amount_cents, fee_cents, net_cents, pix_key, status, detail, created_at, updated_at
+       FROM affiliate_withdrawals WHERE affiliate_id=$1 AND tenant_id=$2
+      ORDER BY created_at DESC LIMIT 30`,
+    [affiliateId, tenantId]);
+  return {
+    configured: !!OPENPIX_APP_ID,
+    account: account ? {
+      pix_key: account.pix_key, pix_key_type: account.pix_key_type,
+      status: account.status, status_detail: account.status_detail,
+    } : null,
+    withdrawal_fee_cents: await affiliateWithdrawalFeeCents(account, tenantId),
+    balance_cents: balance,
+    balance_error: balanceError,
+    balance_source: balance !== null ? 'provider' : 'estimate',
+    ledger,
+    withdrawals: withdrawals.rows,
+    note: account && account.status === 'active'
+      ? 'Sua comissão das vendas pelo link de pagamento cai direto no seu saldo. O saque vai para a sua chave Pix cadastrada.'
+      : 'Cadastre sua chave Pix para sua comissão cair direto no seu saldo e poder sacar. Sem chave ativa, a comissão segue registrada para acerto com a loja.',
+  };
+}
 function asciiComment(text) {
   return String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .replace(/[^\x20-\x7e]/g, '').replace(/\s+/g, ' ').trim().slice(0, 60) || 'Produto';
@@ -1878,15 +2087,64 @@ async function createProductPaymentLink({ tenantId, tenantName, plan, ad, produc
     throw err;
   }
   if (!OPENPIX_APP_ID) {
-    const err = new Error('OpenPix/Woovi da plataforma não configurada (OPENPIX_APP_ID) — nenhum link foi gerado.');
+    const err = new Error('Recebimentos ainda não estão ativos — nenhum link foi gerado.');
     err.code = 'openpix_not_configured';
     throw err;
   }
+  await ensureAffiliatePaymentSchema();
   const account = await ensureSubaccount(tenantId, tenantName);
   const feePct = platformFeePctFor(plan, account);
   const feeCents = Math.round(amount * feePct / 100);
-  const sellerCents = amount - feeCents;
-  if (sellerCents <= 0) throw new Error('Preço muito baixo para a taxa da plataforma — aumente o preço do produto.');
+  // Afiliado do grupo: com chave Pix e saldo ativo, a comissão individual
+  // dele entra direto na divisão (lojista + afiliado + plataforma). Sem
+  // saldo ativo, a comissão segue o registro manual atual e o lojista
+  // recebe a parte dele inteira para acertar por fora.
+  let affiliate = null;
+  let affiliateAccount = null;
+  let commissionBase = null;
+  let commissionCents = 0;
+  if (groupNumber) {
+    const af = await query(
+      'SELECT * FROM affiliates WHERE tenant_id=$1 AND group_number=$2',
+      [tenantId, groupNumber]);
+    affiliate = af.rows[0] || null;
+  }
+  if (affiliate) {
+    commissionBase = ad && ad.commission_base_cents !== null && ad.commission_base_cents !== undefined
+      ? Number(ad.commission_base_cents) : amount;
+    const pct = Number(affiliate.commission_pct || 0);
+    const dueCents = Math.round(commissionBase * pct / 100);
+    if (affiliate.status === 'active' && dueCents > 0) {
+      const registered = await affiliatePaymentAccount(affiliate.id, tenantId);
+      if (registered && registered.pix_key) {
+        try {
+          affiliateAccount = await ensureAffiliateSubaccount(affiliate.id, tenantId, affiliate.name);
+        } catch (e) {
+          // Saldo do afiliado não ativou agora: não trava a venda — a
+          // comissão volta para o registro manual, como antes.
+          console.error('[recebimentos] saldo do afiliado não ativou:', e.message);
+          affiliateAccount = null;
+        }
+      }
+      if (affiliateAccount && affiliateAccount.status === 'active') commissionCents = dueCents;
+    }
+  }
+  const sellerCents = amount - feeCents - commissionCents;
+  if (sellerCents <= 0) {
+    throw new Error(commissionCents > 0
+      ? 'A comissão do afiliado mais a taxa da plataforma passam do preço — ajuste a comissão ou o preço do produto.'
+      : 'Preço muito baixo para a taxa da plataforma — aumente o preço do produto.');
+  }
+  const splits = [];
+  if (affiliateAccount && affiliateAccount.pix_key === account.pix_key) {
+    // Mesma chave para loja e afiliado: uma parte só, somada.
+    splits.push({ pixKey: account.pix_key, value: sellerCents + commissionCents, splitType: 'SPLIT_SUB_ACCOUNT' });
+  } else {
+    splits.push({ pixKey: account.pix_key, value: sellerCents, splitType: 'SPLIT_SUB_ACCOUNT' });
+    if (commissionCents > 0) {
+      splits.push({ pixKey: affiliateAccount.pix_key, value: commissionCents, splitType: 'SPLIT_SUB_ACCOUNT' });
+    }
+  }
   const correlationID = 'md-prod-' + tenantId + '-' + crypto.randomUUID();
   let data;
   try {
@@ -1894,24 +2152,29 @@ async function createProductPaymentLink({ tenantId, tenantName, plan, ad, produc
       correlationID,
       value: amount,
       comment: asciiComment((ad ? ad.title : product.name) + ' - ' + (tenantName || 'loja')),
-      splits: [{ pixKey: account.pix_key, value: sellerCents, splitType: 'SPLIT_SUB_ACCOUNT' }],
+      splits,
     });
   } catch (e) {
     if (e.woovi) {
-      e.message += ' Se a mensagem for de funcionalidade não habilitada, o split/subconta precisa ser habilitado pelo suporte da Woovi na conta da Multi.';
+      e.message += ' Se a mensagem for de funcionalidade não habilitada, os recebimentos precisam ser habilitados na conta da Multi.';
     }
     throw e;
   }
   const charge = data && data.charge ? data.charge : null;
   if (!charge || !charge.paymentLinkUrl) {
-    throw new Error('A Woovi não retornou o link de pagamento — tente novamente.');
+    throw new Error('O link de pagamento não foi gerado — tente novamente.');
   }
   const r = await query(
-    `INSERT INTO product_payment_charges (tenant_id, ad_id, product_id, correlation_id, payment_link_url, br_code, amount_cents, platform_fee_pct, platform_fee_cents, seller_amount_cents, subaccount_pix_key, group_number)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
+    `INSERT INTO product_payment_charges (tenant_id, ad_id, product_id, correlation_id, payment_link_url, br_code, amount_cents, platform_fee_pct, platform_fee_cents, seller_amount_cents, subaccount_pix_key, group_number, affiliate_id, affiliate_commission_pct, affiliate_amount_cents, affiliate_pix_key, commission_base_cents)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING *`,
     [tenantId, ad ? ad.id : null, product ? product.id : null, correlationID,
      charge.paymentLinkUrl, charge.brCode || null, amount, feePct, feeCents, sellerCents,
-     account.pix_key, groupNumber || null]);
+     account.pix_key, groupNumber || null,
+     affiliate ? affiliate.id : null,
+     affiliate ? Number(affiliate.commission_pct || 0) : null,
+     commissionCents,
+     commissionCents > 0 ? affiliateAccount.pix_key : null,
+     affiliate ? commissionBase : null]);
   if (ad) {
     await query('UPDATE ad_catalog SET payment_link_url=$1, payment_correlation_id=$2 WHERE id=$3 AND tenant_id=$4',
       [charge.paymentLinkUrl, correlationID, ad.id, tenantId]);
@@ -1926,10 +2189,19 @@ async function createProductPaymentLink({ tenantId, tenantName, plan, ad, produc
     br_code: charge.brCode || null, amount_cents: amount,
     platform_fee_pct: feePct, platform_fee_cents: feeCents,
     seller_amount_cents: sellerCents, status: row.status,
+    affiliate_id: affiliate ? affiliate.id : null,
+    affiliate_amount_cents: commissionCents,
+    affiliate_commission_via: commissionCents > 0 ? 'balance' : (affiliate ? 'manual' : null),
     account: 'platform_split',
-    note: 'Recebimento processado pela Multi (conta Woovi da plataforma) com split: '
-      + brlText(sellerCents) + ' para a sua subconta e ' + brlText(feeCents)
-      + ' de taxa da plataforma (' + feePct + '%).',
+    note: 'Recebimento processado pela Multi: '
+      + brlText(sellerCents) + ' para o seu saldo, '
+      + (commissionCents > 0
+        ? brlText(commissionCents) + ' de comissão direto no saldo do afiliado e '
+        : '')
+      + brlText(feeCents) + ' de taxa da plataforma (' + feePct + '%).'
+      + (affiliate && commissionCents === 0
+        ? ' A comissão do afiliado deste grupo segue registrada para acerto manual até ele ativar o saldo com a chave Pix dele.'
+        : ''),
   };
 }
 
@@ -2100,7 +2372,7 @@ function affiliateEntryFee(row) {
 }
 async function affiliateDashboard(affiliateId, tenantId) {
   const r = await query(
-    `SELECT a.*, ${AFFILIATE_TOTALS_SQL} FROM affiliates a WHERE a.id=$1 AND a.tenant_id=$2`,
+    `SELECT a.*, ${AFFILIATE_TOTALS_SQL}, apa.status AS receiving_status FROM affiliates a LEFT JOIN affiliate_payment_accounts apa ON apa.affiliate_id=a.id AND apa.tenant_id=a.tenant_id WHERE a.id=$1 AND a.tenant_id=$2`,
     [affiliateId, tenantId]);
   if (!r.rows.length) return null;
   const row = r.rows[0];
@@ -2115,7 +2387,7 @@ async function affiliateDashboard(affiliateId, tenantId) {
     [affiliateId, tenantId]);
   const sales = await query(
     `SELECT id, product_title, marketplace, sale_amount_cents, commission_pct,
-            commission_cents, status, sold_at
+            commission_cents, status, commission_paid_via, sold_at
        FROM affiliate_sales WHERE affiliate_id=$1 AND tenant_id=$2
       ORDER BY sold_at DESC, id DESC LIMIT 50`,
     [affiliateId, tenantId]);
@@ -2145,6 +2417,7 @@ async function affiliateDashboard(affiliateId, tenantId) {
       commission_pct: Number(s.commission_pct),
     })),
     payouts: payouts.rows,
+    receiving: await affiliateReceiving(affiliateId, tenantId),
   };
 }
 // Cobrança da taxa de entrada: conta Woovi da Multi com split para a
@@ -2157,7 +2430,7 @@ async function createAffiliateEntryCharge(affiliate, tenantName, plan) {
     throw err;
   }
   if (!OPENPIX_APP_ID) {
-    const err = new Error('OpenPix/Woovi da plataforma não configurada (OPENPIX_APP_ID) — nenhuma cobrança foi feita.');
+    const err = new Error('Recebimentos ainda não estão ativos — nenhuma cobrança foi feita.');
     err.code = 'openpix_not_configured';
     throw err;
   }
@@ -2177,13 +2450,13 @@ async function createAffiliateEntryCharge(affiliate, tenantName, plan) {
     });
   } catch (e) {
     if (e.woovi) {
-      e.message += ' Se a mensagem for de funcionalidade não habilitada, o split/subconta precisa ser habilitado pelo suporte da Woovi na conta da Multi.';
+      e.message += ' Se a mensagem for de funcionalidade não habilitada, os recebimentos precisam ser habilitados na conta da Multi.';
     }
     throw e;
   }
   const charge = data && data.charge ? data.charge : null;
   if (!charge || !charge.paymentLinkUrl) {
-    throw new Error('A Woovi não retornou o link de pagamento — tente novamente.');
+    throw new Error('O link de pagamento não foi gerado — tente novamente.');
   }
   const r = await query(
     `INSERT INTO affiliate_entry_charges
@@ -2201,8 +2474,8 @@ async function createAffiliateEntryCharge(affiliate, tenantName, plan) {
     amount_cents: fee.amount_cents,
     seller_amount_cents: sellerCents,
     platform_fee_cents: feeCents,
-    note: 'Taxa de entrada processada pela Multi (conta Woovi da plataforma) com split: '
-      + brlText(sellerCents) + ' para a subconta da loja. O afiliado é ativado '
+    note: 'Taxa de entrada processada pela Multi: '
+      + brlText(sellerCents) + ' para o saldo da loja. O afiliado é ativado '
       + 'automaticamente quando o Pix é confirmado.',
   };
 }
@@ -3075,6 +3348,157 @@ async function handle(req, res) {
     } catch (e) { return serverError(res, e); }
   }
 
+
+  // --- Recebimentos do afiliado: chave Pix, saldo e saque ---
+  // Sessão própria do afiliado + CSRF; tudo isolado por afiliado/loja.
+  const affReceivingRoute = p === '/api/affiliate-auth/receiving'
+    || p === '/api/affiliate-auth/receiving/withdraw'
+    || /^\/api\/affiliate-auth\/receiving\/withdrawals\/\d+\/retry$/.test(p);
+  if (affReceivingRoute) {
+    if (!requireDb(res)) return;
+    try {
+      const s = await getAffiliateSession(req);
+      if (!s) return send(res, 401, { error: 'Entre como afiliado para ver seus recebimentos' });
+      if (method !== 'GET' && !csrfValid(req, s)) {
+        return send(res, 403, { error: 'Token de segurança inválido — recarregue a página e tente novamente' });
+      }
+      await ensureAffiliatePaymentSchema();
+      if (p === '/api/affiliate-auth/receiving' && method === 'GET') {
+        return send(res, 200, await affiliateReceiving(s.affiliateId, s.tenantId));
+      }
+      if (p === '/api/affiliate-auth/receiving' && (method === 'PUT' || method === 'POST')) {
+        const body = await readJson(req, 256 * 1024);
+        const checked = validPixKey(body.pix_key, body.pix_key_type);
+        if (!checked) return send(res, 400, { error: 'Chave Pix inválida — confira o tipo e o valor (CPF/CNPJ, e-mail, telefone ou chave aleatória)' });
+        await query(
+          `INSERT INTO affiliate_payment_accounts (affiliate_id, tenant_id, pix_key, pix_key_type, subaccount_name, status)
+           VALUES ($1,$2,$3,$4,$5,'pending')
+           ON CONFLICT (affiliate_id) DO UPDATE SET tenant_id=EXCLUDED.tenant_id,
+             pix_key=EXCLUDED.pix_key, pix_key_type=EXCLUDED.pix_key_type,
+             subaccount_name=EXCLUDED.subaccount_name,
+             status=CASE WHEN affiliate_payment_accounts.pix_key IS DISTINCT FROM EXCLUDED.pix_key THEN 'pending' ELSE affiliate_payment_accounts.status END,
+             updated_at=now()`,
+          [s.affiliateId, s.tenantId, checked.key, checked.type, s.affiliate.name || null]);
+        if (!OPENPIX_APP_ID) {
+          return send(res, 200, {
+            saved: true, status: 'pending',
+            note: 'Chave Pix guardada. Os recebimentos ainda não estão ativos, então seu saldo será ativado quando eles forem ligados. Até lá, sua comissão segue registrada para acerto com a loja.',
+          });
+        }
+        try {
+          const account = await ensureAffiliateSubaccount(s.affiliateId, s.tenantId, s.affiliate.name);
+          return send(res, 200, {
+            saved: true, status: account.status, pix_key: account.pix_key,
+            note: 'Recebimentos ativados. Sua comissão das vendas pelo link de pagamento cai direto no seu saldo; o saque vai para esta chave Pix.',
+          });
+        } catch (e) {
+          return send(res, 502, {
+            error: 'Chave Pix guardada, mas seu saldo não foi ativado agora. Tente salvar de novo em instantes. ' + e.message,
+            saved: true, status: 'error',
+          });
+        }
+      }
+      const affWithdrawRetry = p.match(/^\/api\/affiliate-auth\/receiving\/withdrawals\/(\d+)\/retry$/);
+      if ((p === '/api/affiliate-auth/receiving/withdraw' && method === 'POST')
+          || (affWithdrawRetry && method === 'POST')) {
+        const body = await readJson(req, 256 * 1024);
+        let withdrawal = null;
+        if (affWithdrawRetry) {
+          const r = await query(
+            'SELECT * FROM affiliate_withdrawals WHERE id=$1 AND affiliate_id=$2 AND tenant_id=$3',
+            [affWithdrawRetry[1], s.affiliateId, s.tenantId]);
+          if (!r.rows.length) return send(res, 404, { error: 'Saque não encontrado' });
+          withdrawal = r.rows[0];
+          if (withdrawal.status !== 'fee_debited') {
+            return send(res, 409, { error: 'Este saque não está aguardando nova tentativa (status: ' + withdrawal.status + ')' });
+          }
+          if (!OPENPIX_APP_ID) {
+            return send(res, 503, { error: 'Recebimentos ainda não estão ativos — nenhum saque foi feito.' });
+          }
+        } else {
+          const account = await affiliatePaymentAccount(s.affiliateId, s.tenantId);
+          if (!account || !account.pix_key) {
+            return send(res, 400, { error: 'Cadastre sua chave Pix em Recebimentos antes de sacar.' });
+          }
+          if (!OPENPIX_APP_ID) {
+            return send(res, 503, { error: 'Recebimentos ainda não estão ativos — nenhum saque foi feito.' });
+          }
+          let active;
+          try { active = await ensureAffiliateSubaccount(s.affiliateId, s.tenantId, s.affiliate.name); }
+          catch (e) { return send(res, 502, { error: e.message }); }
+          let balance = null;
+          try { balance = await subaccountBalanceCents(active); } catch (e) { balance = null; }
+          if (balance === null) {
+            balance = (await affiliateLocalLedger(s.affiliateId, s.tenantId)).estimated_balance_cents;
+          }
+          const amount = body.amount_cents === undefined || body.amount_cents === null
+            ? balance : body.amount_cents;
+          if (!Number.isInteger(amount) || amount <= 0) {
+            return send(res, 400, { error: 'Informe um valor de saque maior que zero (centavos). Saldo atual: ' + brlText(balance) + '.' });
+          }
+          if (amount > balance) {
+            return send(res, 400, { error: 'Valor acima do seu saldo (' + brlText(balance) + ').' });
+          }
+          const fee = await affiliateWithdrawalFeeCents(active, s.tenantId);
+          const net = amount - fee;
+          if (net <= 0) {
+            return send(res, 400, { error: 'O valor precisa ser maior que a taxa de saque de ' + brlText(fee) + '.' });
+          }
+          if (body.confirm !== true) {
+            return send(res, 200, {
+              confirm_required: true, amount_cents: amount, fee_cents: fee, net_cents: net,
+              pix_key: active.pix_key, balance_cents: balance,
+              note: 'Confira: saque de ' + brlText(amount) + ' do seu saldo, taxa de saque de '
+                + brlText(fee) + ', você recebe ' + brlText(net) + ' na chave Pix ' + active.pix_key + '.',
+            });
+          }
+          const ins = await query(
+            `INSERT INTO affiliate_withdrawals (tenant_id, affiliate_id, amount_cents, fee_cents, net_cents, pix_key, status)
+             VALUES ($1,$2,$3,$4,$5,$6,'requested') RETURNING *`,
+            [s.tenantId, s.affiliateId, amount, fee, net, active.pix_key]);
+          withdrawal = ins.rows[0];
+          if (fee > 0) {
+            try {
+              await wooviRequest('POST',
+                '/api/v1/subaccount/' + encodeURIComponent(active.pix_key) + '/debit',
+                { value: fee, description: 'md-aff-withdraw-' + withdrawal.id + ' taxa de saque' });
+            } catch (e) {
+              await query("UPDATE affiliate_withdrawals SET status='failed', detail=$1, updated_at=now() WHERE id=$2",
+                [('Taxa de saque não debitada: ' + e.message).slice(0, 500), withdrawal.id]);
+              return send(res, 502, { error: 'Não foi possível concluir o saque agora — nenhum valor saiu. ' + e.message });
+            }
+            const upd = await query(
+              "UPDATE affiliate_withdrawals SET status='fee_debited', updated_at=now() WHERE id=$1 RETURNING *",
+              [withdrawal.id]);
+            withdrawal = upd.rows[0];
+          }
+        }
+        try {
+          await wooviRequest('POST',
+            '/api/v1/subaccount/' + encodeURIComponent(withdrawal.pix_key) + '/withdraw',
+            { value: withdrawal.net_cents });
+        } catch (e) {
+          await query('UPDATE affiliate_withdrawals SET detail=$1, updated_at=now() WHERE id=$2',
+            [e.message.slice(0, 500), withdrawal.id]);
+          return send(res, 502, {
+            error: 'A taxa de saque já foi debitada, mas o saque não saiu agora. Tente de novo em instantes. ' + e.message
+              + ' Tente de novo pelo botão de nova tentativa — a taxa não será debitada outra vez.',
+            withdrawal_id: withdrawal.id, status: 'fee_debited',
+          });
+        }
+        const done = await query(
+          "UPDATE affiliate_withdrawals SET status='sent', detail=NULL, updated_at=now() WHERE id=$1 RETURNING *",
+          [withdrawal.id]);
+        return send(res, 200, {
+          withdrawal: done.rows[0],
+          note: 'Saque enviado para a chave Pix ' + withdrawal.pix_key + ': ' + brlText(withdrawal.net_cents)
+            + ' (taxa de saque de ' + brlText(withdrawal.fee_cents) + ' já descontada).',
+        });
+      }
+      return send(res, 404, { error: 'Não encontrado' });
+    } catch (e) { return serverError(res, e); }
+  }
+
   // --- Vitrine pública (sem sessão) ---
   const vitrineMatch = p.match(/^\/api\/vitrine\/([A-Za-z0-9-]+)$/);
   if (vitrineMatch && method === 'GET') {
@@ -3203,15 +3627,25 @@ async function handle(req, res) {
       // Saque de subconta: confirmação/falha do movimento (melhor esforço —
       // o payload nem sempre traz o nosso identificador).
       if (eventName === 'OPENPIX:MOVEMENT_CONFIRMED' || eventName === 'OPENPIX:MOVEMENT_FAILED') {
-        await ensurePhotoAdSchema();
+        await ensureAffiliatePaymentSchema();
         const rawText = raw.toString('utf8');
+        const affIdMatch = rawText.match(/md-aff-withdraw-(\d+)/);
+        if (affIdMatch) {
+          if (eventName === 'OPENPIX:MOVEMENT_CONFIRMED') {
+            await query("UPDATE affiliate_withdrawals SET status='sent', detail=NULL, updated_at=now() WHERE id=$1", [affIdMatch[1]]);
+          } else {
+            await query("UPDATE affiliate_withdrawals SET detail=$1, updated_at=now() WHERE id=$2",
+              ['Falha informada no saque — confira a chave Pix e tente de novo.', affIdMatch[1]]);
+          }
+          return send(res, 200, { received: true });
+        }
         const idMatch = rawText.match(/md-withdraw-(\d+)/);
         if (idMatch) {
           if (eventName === 'OPENPIX:MOVEMENT_CONFIRMED') {
             await query("UPDATE tenant_withdrawals SET status='sent', detail=NULL, updated_at=now() WHERE id=$1", [idMatch[1]]);
           } else {
             await query("UPDATE tenant_withdrawals SET detail=$1, updated_at=now() WHERE id=$2",
-              ['Woovi informou falha no saque (MOVEMENT_FAILED) — confira a chave Pix e tente de novo.', idMatch[1]]);
+              ['Falha informada no saque — confira a chave Pix e tente de novo.', idMatch[1]]);
           }
         }
         return send(res, 200, { received: true });
@@ -3260,7 +3694,7 @@ async function handle(req, res) {
       // credita a comissão dele (idempotente pelo correlationID).
       const charge = event.charge || (event.pix && event.pix.charge) || {};
       if (charge.correlationID && (eventName === 'OPENPIX:CHARGE_COMPLETED' || eventName === 'OPENPIX:CHARGE_EXPIRED' || charge.status === 'COMPLETED')) {
-        await ensurePhotoAdSchema();
+        await ensureAffiliatePaymentSchema();
         const pc = await query('SELECT * FROM product_payment_charges WHERE correlation_id=$1', [String(charge.correlationID)]);
         if (pc.rows.length) {
           const row = pc.rows[0];
@@ -3280,27 +3714,42 @@ async function handle(req, res) {
               if (pr.rows.length) title = pr.rows[0].name;
             }
             let affiliate = null;
-            if (row.group_number) {
-              await ensureAffiliateSchema();
+            if (row.affiliate_id) {
+              const af = await query('SELECT * FROM affiliates WHERE tenant_id=$1 AND id=$2', [row.tenant_id, row.affiliate_id]);
+              affiliate = af.rows[0] || null;
+            } else if (row.group_number) {
               const af = await query('SELECT * FROM affiliates WHERE tenant_id=$1 AND group_number=$2', [row.tenant_id, row.group_number]);
               affiliate = af.rows[0] || null;
             }
+            const affiliateAmount = Number(row.affiliate_amount_cents || 0);
             const sale = await query(
-              `INSERT INTO product_sales (tenant_id, ad_id, product_id, affiliate_id, group_number, correlation_id, product_title, amount_cents, platform_fee_cents, seller_amount_cents)
-               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+              `INSERT INTO product_sales (tenant_id, ad_id, product_id, affiliate_id, group_number, correlation_id, product_title, amount_cents, platform_fee_cents, seller_amount_cents, affiliate_amount_cents)
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
                ON CONFLICT (correlation_id) DO NOTHING RETURNING id`,
               [row.tenant_id, row.ad_id, row.product_id, affiliate ? affiliate.id : null,
                row.group_number, row.correlation_id, title, row.amount_cents,
-               row.platform_fee_cents, row.seller_amount_cents]);
+               row.platform_fee_cents, row.seller_amount_cents, affiliateAmount]);
             if (sale.rows.length && affiliate) {
-              const pct = Number(affiliate.commission_pct);
-              const base = commissionBase !== null && commissionBase !== undefined ? commissionBase : row.amount_cents;
+              // Snapshot da cobrança: % e base congelados na geração do
+              // link. Com comissão na divisão, ela já caiu no saldo do
+              // afiliado (status paid, via saldo); sem divisão, segue o
+              // registro manual confirmado, como antes.
+              const pct = row.affiliate_commission_pct !== null && row.affiliate_commission_pct !== undefined
+                ? Number(row.affiliate_commission_pct) : Number(affiliate.commission_pct);
+              const base = row.commission_base_cents !== null && row.commission_base_cents !== undefined
+                ? Number(row.commission_base_cents)
+                : (commissionBase !== null && commissionBase !== undefined ? commissionBase : row.amount_cents);
+              const commissionCents = affiliateAmount > 0
+                ? affiliateAmount : Math.round(base * pct / 100);
               await query(
-                `INSERT INTO affiliate_sales (tenant_id, affiliate_id, ad_id, marketplace, external_order_id, product_title, sale_amount_cents, commission_pct, commission_cents, status, sold_at)
-                 VALUES ($1,$2,$3,'outro',$4,$5,$6,$7,$8,'confirmed',now())
+                `INSERT INTO affiliate_sales (tenant_id, affiliate_id, ad_id, marketplace, external_order_id, product_title, sale_amount_cents, commission_pct, commission_cents, status, commission_paid_via, commission_paid_at, sold_at)
+                 VALUES ($1,$2,$3,'outro',$4,$5,$6,$7,$8,$9,$10,$11,now())
                  ON CONFLICT (tenant_id, external_order_id) WHERE external_order_id IS NOT NULL AND external_order_id <> '' DO NOTHING`,
-                [row.tenant_id, affiliate.id, row.ad_id, 'woovi:' + row.correlation_id, title,
-                 row.amount_cents, pct, Math.round(base * pct / 100)]);
+                [row.tenant_id, affiliate.id, row.ad_id, 'md:' + row.correlation_id, title,
+                 row.amount_cents, pct, commissionCents,
+                 affiliateAmount > 0 ? 'paid' : 'confirmed',
+                 affiliateAmount > 0 ? 'balance' : null,
+                 affiliateAmount > 0 ? new Date() : null]);
             }
             return send(res, 200, { received: true });
           }
@@ -4141,7 +4590,7 @@ async function handle(req, res) {
           withdrawal_fee_cents: withdrawalFeeFor(account),
           balance_cents: balance, balance_error: balanceError,
           ledger, withdrawals: withdrawals.rows, sales: sales.rows,
-          note: 'O recebimento dos seus produtos é processado pela Multi (conta Woovi da plataforma) com split para a sua subconta. Você não precisa de conta Woovi própria; o saque vai para a sua chave Pix cadastrada.',
+          note: 'O recebimento dos seus produtos é processado pela Multi e o saldo fica disponível aqui. O saque vai para a sua chave Pix cadastrada.',
         });
       }
       if (p === '/api/receiving' && (method === 'PUT' || method === 'POST')) {
@@ -4166,14 +4615,14 @@ async function handle(req, res) {
         if (!OPENPIX_APP_ID) {
           return send(res, 200, {
             saved: true, status: 'pending',
-            note: 'Chave Pix guardada. A OpenPix/Woovi da plataforma ainda não está configurada (OPENPIX_APP_ID), então a subconta será criada quando ela for ligada.',
+            note: 'Chave Pix guardada. Os recebimentos ainda não estão ativos, então seu saldo será ativado quando eles forem ligados.',
           });
         }
         try {
           const account = await ensureSubaccount(tid, tenantName);
           return send(res, 200, {
             saved: true, status: account.status, pix_key: account.pix_key,
-            note: 'Subconta criada/vinculada na conta Woovi da Multi. As vendas dos seus produtos caem nela via split; o saque vai para esta chave Pix.',
+            note: 'Recebimentos ativados. As vendas dos seus produtos caem no seu saldo; o saque vai para esta chave Pix.',
           });
         } catch (e) {
           return send(res, 502, { error: 'Chave Pix guardada, mas os recebimentos não foram ativados agora. Tente salvar de novo em instantes.' + e.message, saved: true, status: 'error' });
@@ -4224,7 +4673,7 @@ async function handle(req, res) {
             return send(res, 200, {
               confirm_required: true, amount_cents: amount, fee_cents: fee, net_cents: net,
               pix_key: active.pix_key, balance_cents: balance,
-              note: 'Confira: saque de ' + brlText(amount) + ' da subconta, taxa de saque de '
+              note: 'Confira: saque de ' + brlText(amount) + ' do seu saldo, taxa de saque de '
                 + brlText(fee) + ', você recebe ' + brlText(net) + ' na chave Pix ' + active.pix_key + '.',
             });
           }
@@ -4268,7 +4717,7 @@ async function handle(req, res) {
         return send(res, 200, {
           withdrawal: done.rows[0],
           note: 'Saque enviado para a chave Pix ' + withdrawal.pix_key + ': ' + brlText(withdrawal.net_cents)
-            + ' (taxa de saque de ' + brlText(withdrawal.fee_cents) + ' já descontada). A confirmação final chega pelo webhook da Woovi.',
+            + ' (taxa de saque de ' + brlText(withdrawal.fee_cents) + ' já descontada).',
         });
       }
       // Taxas por tenant: só o administrador da plataforma ajusta.
@@ -4320,6 +4769,7 @@ async function handle(req, res) {
       await ensureAffiliateSchema();
       await ensurePhotoAdSchema();
       await ensureProductSchema();
+      await ensureAffiliatePaymentSchema();
 
       if (p === '/api/affiliate-program' && method === 'GET') {
         const r = await query('SELECT affiliate_enabled, affiliate_entry_fee_enabled, affiliate_entry_fee_cents FROM tenants WHERE id=$1', [tid]);
@@ -4343,7 +4793,7 @@ async function handle(req, res) {
       // Afiliados: CRUD + acumulado na listagem e mix no summary
       const affSummary = p.match(/^\/api\/affiliates\/(\d+)\/summary$/);
       if (affSummary && method === 'GET') {
-        const r = await query(`SELECT a.*, ${AFFILIATE_TOTALS_SQL} FROM affiliates a WHERE a.id=$1 AND a.tenant_id=$2`, [affSummary[1], tid]);
+        const r = await query(`SELECT a.*, ${AFFILIATE_TOTALS_SQL}, apa.status AS receiving_status FROM affiliates a LEFT JOIN affiliate_payment_accounts apa ON apa.affiliate_id=a.id AND apa.tenant_id=a.tenant_id WHERE a.id=$1 AND a.tenant_id=$2`, [affSummary[1], tid]);
         if (!r.rows.length) return send(res, 404, { error: 'Afiliado não encontrado' });
         const mix = await query(
           `SELECT COALESCE(s.product_title,'') AS product_title, s.marketplace, count(*)::int AS sales_count,
@@ -4400,11 +4850,11 @@ async function handle(req, res) {
       if (affMatch) {
         const id = affMatch[1];
         if (method === 'GET' && !id) {
-          const r = await query(`SELECT a.*, ${AFFILIATE_TOTALS_SQL} FROM affiliates a WHERE a.tenant_id=$1 ORDER BY a.group_number NULLS LAST, a.created_at`, [tid]);
+          const r = await query(`SELECT a.*, ${AFFILIATE_TOTALS_SQL}, apa.status AS receiving_status FROM affiliates a LEFT JOIN affiliate_payment_accounts apa ON apa.affiliate_id=a.id AND apa.tenant_id=a.tenant_id WHERE a.tenant_id=$1 ORDER BY a.group_number NULLS LAST, a.created_at`, [tid]);
           return send(res, 200, r.rows.map(affiliateRow));
         }
         if (method === 'GET' && id) {
-          const r = await query(`SELECT a.*, ${AFFILIATE_TOTALS_SQL} FROM affiliates a WHERE a.id=$1 AND a.tenant_id=$2`, [id, tid]);
+          const r = await query(`SELECT a.*, ${AFFILIATE_TOTALS_SQL}, apa.status AS receiving_status FROM affiliates a LEFT JOIN affiliate_payment_accounts apa ON apa.affiliate_id=a.id AND apa.tenant_id=a.tenant_id WHERE a.id=$1 AND a.tenant_id=$2`, [id, tid]);
           if (!r.rows.length) return send(res, 404, { error: 'Afiliado não encontrado' });
           return send(res, 200, affiliateRow(r.rows[0]));
         }
@@ -4473,7 +4923,7 @@ async function handle(req, res) {
             const keys = Object.keys(data);
             const r = await query(`UPDATE affiliates SET ${keys.map((k, i) => k + '=$' + (i + 1)).join(',')} WHERE id=$${keys.length + 1} AND tenant_id=$${keys.length + 2} RETURNING id`, [...keys.map((k) => data[k]), id, tid]);
             if (!r.rows.length) return send(res, 404, { error: 'Afiliado não encontrado' });
-            const full = await query(`SELECT a.*, ${AFFILIATE_TOTALS_SQL} FROM affiliates a WHERE a.id=$1 AND a.tenant_id=$2`, [id, tid]);
+            const full = await query(`SELECT a.*, ${AFFILIATE_TOTALS_SQL}, apa.status AS receiving_status FROM affiliates a LEFT JOIN affiliate_payment_accounts apa ON apa.affiliate_id=a.id AND apa.tenant_id=a.tenant_id WHERE a.id=$1 AND a.tenant_id=$2`, [id, tid]);
             return send(res, 200, affiliateRow(full.rows[0]));
           } catch (e) {
             if (e && e.code === '23505') return send(res, 409, { error: 'Já existe afiliado com esse número de grupo ou e-mail nesta conta' });
@@ -4597,6 +5047,16 @@ async function handle(req, res) {
           if (!AFFILIATE_MARKETPLACES.includes(marketplace)) return send(res, 400, { error: 'Marketplace inválido (shopee, tiktok, mercado_livre ou outro)' });
           const status = body.status !== undefined ? body.status : 'pending';
           if (!['pending', 'confirmed', 'paid', 'cancelled'].includes(status)) return send(res, 400, { error: 'Status inválido' });
+          const paidViaBalance = status === 'paid' && body.paid_via === 'balance';
+          if (body.paid_via !== undefined && body.paid_via !== null && !['manual', 'balance'].includes(body.paid_via)) {
+            return send(res, 400, { error: 'paid_via inválido (manual ou balance)' });
+          }
+          if (paidViaBalance) {
+            const acct = await affiliatePaymentAccount(affiliate.id, tid);
+            if (!acct || acct.status !== 'active') {
+              return send(res, 409, { error: 'Este afiliado ainda não ativou o saldo com a chave Pix dele — a comissão segue para acerto manual.' });
+            }
+          }
           const pct = Number(affiliate.commission_pct);
           const base = Number.isInteger(body.commission_base_cents) ? body.commission_base_cents
             : (ad && ad.commission_base_cents !== null && body.sale_amount_cents === undefined ? ad.commission_base_cents : amount);
@@ -4605,10 +5065,21 @@ async function handle(req, res) {
           const soldAt = typeof body.sold_at === 'string' && !Number.isNaN(Date.parse(body.sold_at)) ? new Date(body.sold_at) : new Date();
           try {
             const r = await query(
-              `INSERT INTO affiliate_sales (tenant_id, affiliate_id, ad_id, marketplace, external_order_id, product_title, sale_amount_cents, commission_pct, commission_cents, status, sold_at)
-               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
-              [tid, affiliate.id, ad ? ad.id : null, marketplace, externalId, title, amount, pct, commissionCents, status, soldAt]);
-            return send(res, 201, Object.assign({}, r.rows[0], { commission_pct: Number(r.rows[0].commission_pct), affiliate_name: affiliate.name, group_number: affiliate.group_number }));
+              `INSERT INTO affiliate_sales (tenant_id, affiliate_id, ad_id, marketplace, external_order_id, product_title, sale_amount_cents, commission_pct, commission_cents, status, commission_paid_via, commission_paid_at, sold_at)
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
+              [tid, affiliate.id, ad ? ad.id : null, marketplace, externalId, title, amount, pct, commissionCents, status,
+               status === 'paid' ? (paidViaBalance ? 'balance' : 'manual') : null,
+               status === 'paid' ? new Date() : null, soldAt]);
+            if (paidViaBalance) {
+              await query(
+                'INSERT INTO affiliate_payouts (tenant_id, affiliate_id, amount_cents, method, note) VALUES ($1,$2,$3,$4,$5)',
+                [tid, affiliate.id, commissionCents, 'balance',
+                 'Comissão da venda #' + r.rows[0].id + ' marcada como paga pelo saldo (registro de conciliação, sem transferência nova)']);
+            }
+            return send(res, 201, Object.assign({}, r.rows[0], {
+              commission_pct: Number(r.rows[0].commission_pct), affiliate_name: affiliate.name, group_number: affiliate.group_number,
+              note: paidViaBalance ? 'Marcada como paga pelo saldo do afiliado. Nenhuma transferência nova foi feita — é o registro de conciliação.' : undefined,
+            }));
           } catch (e) {
             if (e && e.code === '23505') return send(res, 409, { error: 'Já existe venda com esse external_order_id nesta conta' });
             throw e;
@@ -4617,9 +5088,37 @@ async function handle(req, res) {
         if ((method === 'PUT' || method === 'PATCH') && id) {
           const body = await readJson(req, 256 * 1024);
           if (!['pending', 'confirmed', 'paid', 'cancelled'].includes(body.status)) return send(res, 400, { error: 'Status inválido (pending, confirmed, paid ou cancelled)' });
-          const r = await query('UPDATE affiliate_sales SET status=$1 WHERE id=$2 AND tenant_id=$3 RETURNING *', [body.status, id, tid]);
-          if (!r.rows.length) return send(res, 404, { error: 'Venda não encontrada' });
-          return send(res, 200, Object.assign({}, r.rows[0], { commission_pct: Number(r.rows[0].commission_pct) }));
+          if (body.paid_via !== undefined && body.paid_via !== null && !['manual', 'balance'].includes(body.paid_via)) {
+            return send(res, 400, { error: 'paid_via inválido (manual ou balance)' });
+          }
+          const cur = await query('SELECT * FROM affiliate_sales WHERE id=$1 AND tenant_id=$2', [id, tid]);
+          if (!cur.rows.length) return send(res, 404, { error: 'Venda não encontrada' });
+          const sale = cur.rows[0];
+          const paidViaBalance = body.status === 'paid' && body.paid_via === 'balance';
+          if (paidViaBalance && !(sale.status === 'paid' && sale.commission_paid_via === 'balance')) {
+            const acct = await affiliatePaymentAccount(sale.affiliate_id, tid);
+            if (!acct || acct.status !== 'active') {
+              return send(res, 409, { error: 'Este afiliado ainda não ativou o saldo com a chave Pix dele — a comissão segue para acerto manual.' });
+            }
+          }
+          const r = await query(
+            `UPDATE affiliate_sales SET status=$1,
+               commission_paid_via=CASE WHEN $1='paid' THEN $2 ELSE NULL END,
+               commission_paid_at=CASE WHEN $1='paid' THEN COALESCE(commission_paid_at, now()) ELSE NULL END
+             WHERE id=$3 AND tenant_id=$4 RETURNING *`,
+            [body.status,
+             body.status === 'paid' ? (paidViaBalance ? 'balance' : (sale.commission_paid_via || 'manual')) : null,
+             id, tid]);
+          if (paidViaBalance && !(sale.status === 'paid' && sale.commission_paid_via === 'balance')) {
+            await query(
+              'INSERT INTO affiliate_payouts (tenant_id, affiliate_id, amount_cents, method, note) VALUES ($1,$2,$3,$4,$5)',
+              [tid, sale.affiliate_id, sale.commission_cents, 'balance',
+               'Comissão da venda #' + sale.id + ' marcada como paga pelo saldo (registro de conciliação, sem transferência nova)']);
+          }
+          return send(res, 200, Object.assign({}, r.rows[0], {
+            commission_pct: Number(r.rows[0].commission_pct),
+            note: paidViaBalance ? 'Marcada como paga pelo saldo do afiliado. Nenhuma transferência nova foi feita — é o registro de conciliação.' : undefined,
+          }));
         }
       }
 
@@ -4641,7 +5140,7 @@ async function handle(req, res) {
           if (!aff.rows.length) return send(res, 404, { error: 'Afiliado não encontrado nesta conta' });
           if (!Number.isInteger(body.amount_cents) || body.amount_cents <= 0) return send(res, 400, { error: 'Valor do pagamento inválido (centavos, > 0)' });
           const methodPay = body.method !== undefined ? body.method : 'manual';
-          if (!['zoop', 'manual', 'pix', 'outro'].includes(methodPay)) return send(res, 400, { error: 'Método inválido (zoop, manual, pix ou outro)' });
+          if (!['zoop', 'manual', 'pix', 'outro', 'balance'].includes(methodPay)) return send(res, 400, { error: 'Método inválido (zoop, manual, pix, outro ou balance)' });
           const paidAt = typeof body.paid_at === 'string' && !Number.isNaN(Date.parse(body.paid_at)) ? new Date(body.paid_at) : new Date();
           const r = await query(
             'INSERT INTO affiliate_payouts (tenant_id, affiliate_id, amount_cents, method, note, paid_at) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *',

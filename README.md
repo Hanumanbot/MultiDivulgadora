@@ -504,6 +504,61 @@ marca `entry_fee_paid_at` e ativa o afiliado. Sem `OPENPIX_APP_ID`, sem
 chave Pix do lojista ou sem habilitação de split, erro honesto — nada é
 cobrado silenciosamente.
 
+### Recebimentos do afiliado (22/12/2026)
+
+O afiliado sobe para os recebimentos igual ao lojista, sem nome de provedor
+na interface (para ele é **Recebimentos/saldo/saque**):
+
+- Na área dele (`/afiliado.html`), cadastra a **própria chave Pix**
+  (`GET/PUT /api/affiliate-auth/receiving`, sessão do afiliado + CSRF,
+  isolado por afiliado/loja). Com o provedor configurado, o backend
+  cria/vincula a subconta dele na conta da plataforma
+  (`affiliate_payment_accounts`); sem provedor, a chave fica guardada como
+  pendente e o erro é honesto — nada finge ativação.
+- Na venda de produto atribuída pelo `group_number`, com o saldo do
+  afiliado ativo a divisão passa a ser em três: **lojista + comissão
+  individual do afiliado + taxa da plataforma do plano** (base de comissão
+  do anúncio quando houver; % e base congelados na cobrança). Sem chave
+  ativa — ou se a ativação falhar na hora — a comissão segue o **registro
+  manual** atual e a venda não trava. Mesma chave para loja e afiliado:
+  uma parte só, somada.
+- O webhook registra a venda com `affiliate_amount_cents`; comissão que
+  caiu no saldo entra em `affiliate_sales` como `paid` +
+  `commission_paid_via='balance'` (idempotente pelo correlationID). Sem
+  divisão, `confirmed` manual como antes. "A receber" do lojista passa a
+  ser só o que ele ainda deve por fora do saldo.
+- Área do afiliado: **saldo** (consultado no provedor; estimativa local
+  rotulada como fallback), vendas com a marca "no seu saldo", **saque**
+  para a chave dele (`POST /api/affiliate-auth/receiving/withdraw` com
+  confirmação valor/taxa/líquido, mesma taxa de saque configurável do
+  lojista — override do afiliado, senão a da loja, senão o padrão) e
+  histórico com nova tentativa. Falha depois do débito da taxa fica
+  `fee_debited` e o retry (`.../withdrawals/:id/retry`) não debita de
+  novo. `OPENPIX:MOVEMENT_CONFIRMED/FAILED` também reconhece o saque do
+  afiliado (`md-aff-withdraw-<id>`).
+- Taxa de entrada e comissão manual continuam iguais. Venda manual pode
+  ser marcada como paga pelo saldo (`PATCH /api/affiliate-sales/:id`
+  `{status:'paid', paid_via:'balance'}`, exige saldo ativo): é **registro
+  de conciliação, sem transferência inventada** — o saldo no provedor não
+  muda com a marcação.
+- Schema idempotente nos 3 lugares: `db/init.sql`,
+  `db/migrate-affiliate-payments.sql` e `ensureAffiliatePaymentSchema()`.
+
+**O que só liga em produção:** conta do provedor em produção com
+split/subconta habilitados e escopos de subconta (criar, saldo, débito,
+saque) e cobrança; webhooks de produção registrados (cobrança concluída/
+expirada e movimento confirmado/falho); `OPENPIX_APP_ID` de produção só
+no `.env` da VPS. **KYC do afiliado** (identidade, documento, chave Pix do
+mesmo titular) é a etapa seguinte, já desenhada na prévia — hoje a chave é
+validada só pelo formato. Decisões de dinheiro pendentes: taxa de saque do
+afiliado (hoje herda a da loja/padrão), quem arca com a comissão quando
+ela + taxa do plano passam do preço (hoje a geração do link é recusada) e
+se a marcação manual "paga pelo saldo" deve um dia mover dinheiro de
+verdade (débito da loja → saldo do afiliado) ou seguir só conciliação.
+Mesma pessoa afiliada em várias lojas com a mesma chave Pix compartilha a
+mesma subconta no provedor — os registros ficam isolados por loja, o
+saldo consultado é o da chave.
+
 ### Créditos de IA por plano
 
 Desenho aprovado em 13/12/2026: **imagem 5 créditos, vídeo lite 50, vídeo
