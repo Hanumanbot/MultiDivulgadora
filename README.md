@@ -544,3 +544,26 @@ sem credenciais, o login por formulário funciona normalmente.
   chave do vídeo por créditos (Veo). Sem chave da plataforma, só BYOK.
 - **Woovi produção com split habilitado**: taxa de entrada e compra de
   pacotes via Pix; Stripe para pacotes no cartão.
+
+## Gerenciamento do WhatsApp (18/12/2026)
+
+A aba WhatsApp gerencia o número conectado pela plataforma: conversas recentes
+com busca, histórico e resposta em texto ou mídia; grupos com participantes
+(adicionar, remover, promover/rebaixar admin), nome, descrição, quem pode
+enviar, criar grupo e sair do grupo; perfil do número (nome, recado e foto).
+Tudo isolado por conta e por conexão, com confirmação nas ações destrutivas.
+
+Endpoints Evolution v2.3.x usados: `chat/findChats`, `chat/findMessages`,
+`chat/markMessageAsRead`, `chat/findContacts`, `message/sendText`,
+`message/sendMedia`, `group/participants`, `group/updateParticipant`,
+`group/create`, `group/updateGroupSubject`, `group/updateGroupDescription`,
+`group/updateGroupPicture`, `group/updateSetting`, `group/leaveGroup`,
+`chat/fetchProfile`, `chat/updateProfileName`, `chat/updateProfileStatus`,
+`chat/updateProfilePicture`. Incertezas declaradas: o formato de
+`findChats`/`findMessages`/`participants`/`fetchProfile` varia entre builds
+2.x (parse defensivo + histórico local `whatsapp_messages` alimentado pelo
+webhook `MESSAGES_UPSERT` e pelos envios da plataforma como fallback);
+`updateParticipant` aceita POST ou PUT conforme a build; foto de grupo/perfil
+em base64 pode ser recusada por builds que só aceitam URL — o erro aparece na
+tela, nada finge sucesso. Histórico anterior à conexão depende do que a
+Evolution tiver armazenado; sem registro nela, a conversa começa vazia.

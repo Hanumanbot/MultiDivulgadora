@@ -213,6 +213,7 @@ details.advanced summary{cursor:pointer;font-weight:800;font-size:16.5px;padding
   <div class="nav-label">Menu</div>
   <nav aria-label="Seções do painel">
     <a class="nav-item" href="#visao-geral" data-nav="visao-geral"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="5" rx="2"/><rect x="13" y="10" width="8" height="11" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/></svg>Início</a>
+    <a class="nav-item" href="#criar-anuncio" data-nav="criar-anuncio"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/><circle cx="12" cy="12" r="9"/></svg><span data-p18n="navCreateAd">Criar Anúncio</span></a>
     <a class="nav-item" href="#whatsapp" data-nav="whatsapp"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.5 8.5 0 0 1-12.4 7.5L3 21l2-5.4A8.5 8.5 0 1 1 21 11.5z"/></svg>WhatsApp</a>
     <a class="nav-item" href="#ia" data-nav="ia"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 4.6L18 9l-4.2 1.4L12 15l-1.8-4.6L6 9l4.2-1.4z"/></svg>IA dos grupos</a>
     <a class="nav-item" href="#afiliados" data-nav="afiliados"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><path d="M16 5.2a3.5 3.5 0 0 1 0 6.1M18.5 14.9c1.7.8 2.5 2.4 2.5 5.1"/></svg>Afiliados</a>
@@ -245,7 +246,7 @@ details.advanced summary{cursor:pointer;font-weight:800;font-size:16.5px;padding
 </div>
 <h2 style="margin:4px 0 12px">Ações rápidas</h2>
 <div class="big-actions">
-  <button class="big-action primary" type="button" data-goto="anuncios"><b>Criar anúncio</b><span>A partir de uma foto, com link de pagamento.</span></button>
+  <button class="big-action primary" type="button" data-goto="criar-anuncio"><b>Criar anúncio</b><span>A partir de uma foto, com link de pagamento.</span></button>
   <button class="big-action" type="button" data-goto="recebimentos"><b>Recebimentos</b><span>Saldo, taxas e saque para sua chave Pix.</span></button>
   <button class="big-action" type="button" data-goto="whatsapp"><b>WhatsApp</b><span>Veja seus grupos e as mensagens agendadas pra enviar.</span></button>
 </div>
@@ -261,6 +262,103 @@ details.advanced summary{cursor:pointer;font-weight:800;font-size:16.5px;padding
 <div class="card"><div class="card-head"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4"/></svg></span>
   <div><h2>Vendas por afiliado</h2><p class="sub">Ranking por total vendido.</p></div></div>
   <div id="chart-affiliates"><p class="mut">Um instante...</p></div>
+</div>
+</section>
+
+<section id="criar-anuncio" hidden>
+<div class="card">
+  <div class="card-head"><span class="card-ico hot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></span>
+  <div><h2 data-p18n="photoTitle">Criar anúncio</h2><p class="sub" data-p18n="photoSub">Crie o anúncio, escolha o criativo, gere o link de pagamento e agende nos grupos — tudo nesta aba.</p></div></div>
+  <div class="alert alert-warn"><span data-p18n="photoCost">Escrever o anúncio e fazer vídeo gasta um pouquinho do seu saldo da IA. A imagem com o preço por cima é de graça.</span></div>
+  <div id="photo-msg"></div>
+  <h3 class="step-title">Passo 1 — Produto ou foto</h3>
+  <div class="frow">
+    <div><label for="photo-file" data-p18n="photoFile">Escolha a foto do produto</label><input id="photo-file" type="file" accept="image/jpeg,image/png,image/webp"></div>
+    <div style="align-self:end"><button class="btn" type="button" id="photo-analyze" data-p18n="photoAnalyze">Gerar com IA</button></div>
+  </div>
+  <div id="photo-preview" style="margin:10px 0"></div>
+  <details class="advanced"><summary>Criar manualmente, sem foto</summary>
+  <form id="ad-form">
+  <div class="frow">
+  <div><label for="ad-title">Nome do produto</label><input id="ad-title" required></div>
+  <div><label for="ad-market">Onde você vende?</label><select id="ad-market"><option value="shopee">Shopee</option><option value="tiktok">TikTok Shop</option><option value="mercado_livre">Mercado Livre</option><option value="outro">Outro</option></select></div>
+  <div><label for="ad-price">Preço (R$)</label><input id="ad-price" type="number" min="0" step="0.01" placeholder="49,90"></div>
+  <div><label for="ad-url">Link do produto (cole aqui)</label><input id="ad-url" type="url" placeholder="https://..."></div>
+  </div>
+  <button class="btn" type="submit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Guardar produto</button>
+  </form></details>
+  <p class="sub">Produto manual salvo? Ele aparece em <a href="#anuncios" data-goto="anuncios">Produtos</a> e pode ser agendado no bloco abaixo.</p>
+  <h3 class="step-title">Passo 2 — Anúncio e criativo</h3><p class="sub">Confira as informações, escolha imagem com máscara ou vídeo e gere o link de pagamento.</p>
+  <div class="frow">
+    <div><label for="photo-title" data-p18n="photoFieldTitle">Nome do produto</label><input id="photo-title"></div>
+    <div><label for="photo-price" data-p18n="photoPrice">Preço de venda (R$)</label><input id="photo-price" type="number" min="0" step="0.01" placeholder="49,90"></div>
+    <div><label for="photo-category" data-p18n="photoCategory">Tipo de produto</label><input id="photo-category"></div>
+    <div><label for="photo-market">Onde você vende?</label><select id="photo-market"><option value="outro">Outro / loja própria</option><option value="shopee">Shopee</option><option value="tiktok">TikTok Shop</option><option value="mercado_livre">Mercado Livre</option></select></div>
+  </div>
+  <label for="photo-desc" data-p18n="photoDesc">Fale do produto</label>
+  <textarea id="photo-desc" maxlength="2000"></textarea>
+  <label for="photo-post" data-p18n="photoPostText">Mensagem que vai pros grupos</label>
+  <textarea id="photo-post" maxlength="2000"></textarea>
+  <h3 data-p18n="photoCreativeTitle">Imagem com máscara ou vídeo?</h3>
+  <div class="frow choice-row">
+    <label><input type="radio" name="photo-choice" value="image" checked> <span data-p18n="photoChoiceImage">Foto com o preço por cima</span></label>
+    <label><input type="radio" name="photo-choice" value="video"> <span data-p18n="photoChoiceVideo">Vídeo do produto</span></label>
+    <label><input type="radio" name="photo-choice" value="both"> <span data-p18n="photoChoiceBoth">Os dois</span></label>
+  </div>
+  <details class="advanced"><summary>Opções avançadas de imagem e vídeo</summary>
+  <div class="frow">
+    <div><label for="photo-style" data-p18n="photoStyle">Estilo da foto</label><select id="photo-style"><option value="classic">Clássica (escura)</option><option value="promo">Promoção (laranja)</option><option value="minimal">Minimalista (clara)</option></select></div>
+    <div><label for="photo-cta" data-p18n="photoCta">Frase na foto</label><input id="photo-cta" value="Peça pelo link" maxlength="30"></div>
+    <div><label><input type="checkbox" id="photo-format-square" checked> <span data-p18n="photoSquare">Foto quadrada (pros grupos)</span></label><br>
+    <label><input type="checkbox" id="photo-format-story" checked> <span data-p18n="photoStory">Foto alta (pro status)</span></label></div>
+  </div>
+  <div class="frow">
+    <div><label for="photo-motion" data-p18n="photoMotion">Como o vídeo se mexe?</label><input id="photo-motion" maxlength="1000"></div>
+    <div><label for="photo-video-duration" data-p18n="photoDuration">Tamanho do vídeo</label><select id="photo-video-duration"><option value="4">4s</option><option value="6">6s</option><option value="8" selected>8s</option><option value="10">10s</option><option value="15">15s</option></select></div>
+    <div><label for="photo-video-aspect" data-p18n="photoAspect">Vídeo em pé ou quadrado?</label><select id="photo-video-aspect"><option value="story">Story (9:16)</option><option value="square">Quadrado (1:1)</option></select></div>
+  </div>
+  </details>
+  <p class="sub" data-p18n="photoVideoNote">O vídeo demora alguns minutos pra ficar pronto. Se ele não estiver ligado na sua conta, a foto continua funcionando.</p>
+  <div class="frow">
+    <label><input type="checkbox" id="photo-paylink" checked> <span data-p18n="photoPayLink">Criar link pra pessoa pagar no Pix</span></label>
+  </div>
+  <details class="advanced"><summary>Outras opções (não precisa)</summary>
+  <div class="frow">
+    <label><input type="checkbox" id="photo-create-product"> <span data-p18n="photoCreateProduct">Guardar também na minha lista de produtos</span></label>
+    <div><label for="photo-group-number" data-p18n="photoGroupNumber">Número do grupo de quem vende (se tiver)</label><input id="photo-group-number" type="number" min="1" step="1"></div>
+  </div></details>
+  <p class="sub" data-p18n="photoSplitNote">Sobre cada venda incide a taxa da plataforma; o saldo fica disponível em Recebimentos. Para sacar, cadastre sua chave Pix em Configurações.</p>
+  <button class="btn" type="button" id="photo-save" data-p18n="photoSave">Salvar anúncio e gerar link</button>
+  <div id="photo-result" style="margin-top:14px"></div>
+  <div id="photo-share" hidden>
+    <div class="divider"></div>
+    <h3 class="step-title">Passo 3 — Grupos e horário</h3>
+    <label data-p18n="photoShareGroups">Pra quais grupos?</label>
+    <div id="photo-share-groups" style="margin:8px 0 12px"></div>
+    <div class="frow">
+      <div><label for="photo-share-media" data-p18n="photoShareMedia">Mandar foto, vídeo ou só texto?</label><select id="photo-share-media"></select></div>
+      <div><label for="photo-share-when" data-p18n="photoShareWhen">Que dia e hora sai?</label><input id="photo-share-when" type="datetime-local"></div>
+    </div>
+    <label for="photo-share-text" data-p18n="photoShareText">Mensagem (o link pra pagar entra no fim)</label>
+    <textarea id="photo-share-text" maxlength="4000"></textarea>
+    <button class="btn" type="button" id="photo-share-go" data-p18n="photoShareGo">Passo 4 — Confirmar e agendar</button>
+    <div id="photo-share-msg" style="margin-top:10px"></div>
+  </div>
+</div>
+<div class="card">
+  <div class="card-head"><div><h2 data-ai-posts-title>Agendar produto já cadastrado</h2><p class="sub" data-ai-posts-sub>Escolha um produto de <a href="#anuncios" data-goto="anuncios">Produtos</a>, os grupos e o horário. A IA gera o texto, você revisa e agenda.</p></div></div>
+  <div id="ai-post-msg"></div>
+  <form id="ai-post-form">
+  <div class="frow">
+  <div><label for="ai-post-source" data-ai-source-label>Qual produto?</label><select id="ai-post-source" required></select></div>
+  <div><label for="ai-post-when" data-ai-when-label>Que dia e hora ela sai?</label><input id="ai-post-when" type="datetime-local" required></div>
+  <div><label for="ai-post-link">Link da oferta (se tiver)</label><input id="ai-post-link" type="url" placeholder="https://..."></div>
+  </div>
+  <label data-ai-groups-label>Pra quais grupos?</label>
+  <div id="ai-post-groups" style="margin:8px 0 14px"></div>
+  <button class="btn" type="submit" data-ai-generate>Gerar texto e revisar</button>
+  </form>
+  <div id="ai-drafts"></div>
 </div>
 </section>
 
@@ -303,6 +401,69 @@ details.advanced summary{cursor:pointer;font-weight:800;font-size:16.5px;padding
   <button class="btn" type="submit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Guardar grupo</button>
   </form>
 </div>
+
+<div class="card">
+  <div class="card-head"><div><h2>Conversas</h2><p class="sub">Veja e responda as conversas do número conectado, sem sair da plataforma.</p></div></div>
+  <div id="wa-chat-msg"></div>
+  <div class="frow">
+    <div><label for="wa-manage-conn">Número conectado</label><select id="wa-manage-conn"></select></div>
+    <div><label for="wa-chat-search">Buscar conversa</label><input id="wa-chat-search" placeholder="Nome ou número"></div>
+  </div>
+  <button class="btn" type="button" id="wa-chats-load">Atualizar conversas</button>
+  <div id="wa-chat-list" style="margin-top:14px"></div>
+  <div id="wa-chat-pane" hidden>
+    <div class="divider"></div>
+    <h3 id="wa-chat-title">Conversa</h3>
+    <div id="wa-chat-messages" style="max-height:420px;overflow:auto;display:flex;flex-direction:column;gap:8px;padding:6px 0"></div>
+    <label for="wa-chat-reply">Responder</label>
+    <textarea id="wa-chat-reply" maxlength="4000" placeholder="Escreva a resposta"></textarea>
+    <div class="frow">
+      <div><label for="wa-chat-file">Foto, vídeo ou PDF (opcional)</label><input id="wa-chat-file" type="file" accept="image/*,video/*,application/pdf"></div>
+    </div>
+    <button class="btn" type="button" id="wa-chat-send">Enviar resposta</button>
+  </div>
+</div>
+<div class="card">
+  <div class="card-head"><div><h2>Gerenciar grupo</h2><p class="sub">Participantes, administradores, nome e descrição do grupo. Ações em massa podem bloquear o número — faça uma de cada vez.</p></div></div>
+  <div id="wa-manage-msg"></div>
+  <div class="frow">
+    <div><label for="wa-manage-group">Grupo</label><select id="wa-manage-group"></select></div>
+  </div>
+  <button class="btn btn-ghost" type="button" id="wa-participants-load">Ver participantes</button>
+  <div id="wa-participants" style="margin-top:12px"></div>
+  <div class="divider"></div>
+  <div class="frow">
+    <div><label for="wa-participant-number">Adicionar participante (número com DDD)</label><input id="wa-participant-number" type="tel" placeholder="(27) 99999-9999"></div>
+  </div>
+  <button class="btn" type="button" id="wa-participant-add">Adicionar ao grupo</button>
+  <div class="divider"></div>
+  <div class="frow">
+    <div><label for="wa-group-subject">Nome do grupo</label><input id="wa-group-subject" maxlength="100"></div>
+    <div><label for="wa-group-description">Descrição do grupo</label><input id="wa-group-description" maxlength="500" placeholder="Deixe vazio para não mudar"></div>
+    <div><label for="wa-group-setting">Quem pode enviar mensagens</label><select id="wa-group-setting"><option value="">Não mudar</option><option value="announcement">Só administradores</option><option value="not_announcement">Todos os participantes</option></select></div>
+  </div>
+  <button class="btn" type="button" id="wa-group-save">Salvar grupo</button>
+  <button class="btn btn-danger" type="button" id="wa-group-leave">Sair do grupo</button>
+  <div class="divider"></div>
+  <h3>Criar grupo novo</h3>
+  <div class="frow">
+    <div><label for="wa-new-group-name">Nome do grupo</label><input id="wa-new-group-name" maxlength="100" placeholder="Ex.: Ofertas da loja"></div>
+    <div><label for="wa-new-group-participants">Participantes (números com DDD, separados por vírgula)</label><input id="wa-new-group-participants" placeholder="27999999999, 27988888888"></div>
+  </div>
+  <button class="btn" type="button" id="wa-group-create">Criar grupo</button>
+</div>
+<div class="card">
+  <div class="card-head"><div><h2>Perfil do número</h2><p class="sub">Nome, recado e foto que aparecem para os clientes.</p></div></div>
+  <div id="wa-profile-msg"></div>
+  <div id="wa-profile-view" class="mut">Selecione o número e atualize para ver o perfil.</div>
+  <div class="frow">
+    <div><label for="wa-profile-name">Nome do perfil</label><input id="wa-profile-name" maxlength="80"></div>
+    <div><label for="wa-profile-status">Recado</label><input id="wa-profile-status" maxlength="140" placeholder="Deixe vazio para não mudar"></div>
+    <div><label for="wa-profile-file">Foto do perfil</label><input id="wa-profile-file" type="file" accept="image/*"></div>
+  </div>
+  <button class="btn btn-ghost" type="button" id="wa-profile-load">Ver perfil atual</button>
+  <button class="btn" type="button" id="wa-profile-save">Salvar perfil</button>
+</div>
 <div class="card">
   <div class="card-head"><span class="card-ico hot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg></span>
   <div><h2>Mensagens agendadas</h2><p class="sub">Elas saem sozinhas, na hora que você marcou.</p></div></div>
@@ -326,28 +487,13 @@ details.advanced summary{cursor:pointer;font-weight:800;font-size:16.5px;padding
 <section id="ia" hidden>
 <div class="card">
   <div class="card-head"><span class="card-ico hot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 4.6L18 9l-4.2 1.4L12 15l-1.8-4.6L6 9l4.2-1.4z"/><path d="M19 15l.8 2L22 18l-2.2 1L19 21l-.8-2L16 18l2.2-1z"/></svg></span>
-  <div><h2 data-ai-title>IA dos grupos</h2><p class="sub"><a href="#configuracoes" data-goto="configuracoes">Configurar a IA →</a></p><p class="sub" data-ai-sub>A IA escreve posts, responde perguntas e modera spam nos grupos ativados em Configurações.</p></div></div>
+  <div><h2 data-ai-title>IA dos grupos</h2><p class="sub"><a href="#configuracoes" data-goto="configuracoes">Configurar a IA →</a></p><p class="sub" data-ai-sub>A IA responde perguntas e modera spam nos grupos ativados em Configurações. Para criar e agendar anúncios, use <a href="#criar-anuncio" data-goto="criar-anuncio">Criar Anúncio</a>.</p></div></div>
   <div class="alert alert-warn"><span data-ai-warning>Envios em massa podem bloquear o número. Ative um grupo por vez, revise os posts e use um número dedicado. Para responder, a IA lê as mensagens do grupo; o histórico fica registrado.</span></div>
   <div class="kpis" style="margin:14px 0">
     <div class="kpi"><div class="k-label" data-ai-kpi-replies>Respostas que ele deu hoje</div><div class="k-value" id="ai-kpi-replies">—</div></div>
     <div class="kpi"><div class="k-label" data-ai-kpi-messages>Mensagens que ele leu hoje</div><div class="k-value" id="ai-kpi-messages">—</div></div>
     <div class="kpi"><div class="k-label" data-ai-kpi-moderations>Mensagens barradas hoje</div><div class="k-value" id="ai-kpi-moderations">—</div></div>
   </div>
-</div>
-<div class="card">
-  <div class="card-head"><div><h2 data-ai-posts-title>Criar mensagem de venda</h2><p class="sub" data-ai-posts-sub>Escolha o produto e os grupos. A IA escreve a mensagem, você lê e só manda se gostar.</p></div></div>
-  <div id="ai-post-msg"></div>
-  <form id="ai-post-form">
-  <div class="frow">
-  <div><label for="ai-post-source" data-ai-source-label>Qual produto?</label><select id="ai-post-source" required></select></div>
-  <div><label for="ai-post-when" data-ai-when-label>Que dia e hora ela sai?</label><input id="ai-post-when" type="datetime-local" required></div>
-  <div><label for="ai-post-link">Link da oferta (se tiver)</label><input id="ai-post-link" type="url" placeholder="https://..."></div>
-  </div>
-  <label data-ai-groups-label>Pra quais grupos?</label>
-  <div id="ai-post-groups" style="margin:8px 0 14px"></div>
-  <button class="btn" type="submit" data-ai-generate>Gerar post</button>
-  </form>
-  <div id="ai-drafts"></div>
 </div>
 <div class="card">
   <div class="card-head"><div><h2 data-ai-activity-title>Atividade da IA</h2><p class="sub" data-ai-activity-sub>Respostas e moderações recentes.</p></div></div>
@@ -385,90 +531,12 @@ details.advanced summary{cursor:pointer;font-weight:800;font-size:16.5px;padding
 
 <section id="anuncios" hidden>
 <div class="card">
-  <div class="card-head"><span class="card-ico hot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></span>
-  <div><h2 data-p18n="photoTitle">Criar anúncio</h2><p class="sub" data-p18n="photoSub">Envie uma foto, revise as informações e gere o anúncio com link de pagamento Pix.</p></div></div>
-  <div class="alert alert-warn"><span data-p18n="photoCost">Escrever o anúncio e fazer vídeo gasta um pouquinho do seu saldo da IA. A imagem com o preço por cima é de graça.</span></div>
-  <div id="photo-msg"></div>
-  <h3 class="step-title">Etapa 1 — A foto do produto</h3>
-  <div class="frow">
-    <div><label for="photo-file" data-p18n="photoFile">Escolha a foto do produto</label><input id="photo-file" type="file" accept="image/jpeg,image/png,image/webp"></div>
-    <div style="align-self:end"><button class="btn" type="button" id="photo-analyze" data-p18n="photoAnalyze">Gerar com IA</button></div>
-  </div>
-  <div id="photo-preview" style="margin:10px 0"></div>
-  <h3 class="step-title">Etapa 2 — Confira e corrija se precisar</h3>
-  <div class="frow">
-    <div><label for="photo-title" data-p18n="photoFieldTitle">Nome do produto</label><input id="photo-title"></div>
-    <div><label for="photo-price" data-p18n="photoPrice">Preço de venda (R$)</label><input id="photo-price" type="number" min="0" step="0.01" placeholder="49,90"></div>
-    <div><label for="photo-category" data-p18n="photoCategory">Tipo de produto</label><input id="photo-category"></div>
-    <div><label for="photo-market">Onde você vende?</label><select id="photo-market"><option value="outro">Outro / loja própria</option><option value="shopee">Shopee</option><option value="tiktok">TikTok Shop</option><option value="mercado_livre">Mercado Livre</option></select></div>
-  </div>
-  <label for="photo-desc" data-p18n="photoDesc">Fale do produto</label>
-  <textarea id="photo-desc" maxlength="2000"></textarea>
-  <label for="photo-post" data-p18n="photoPostText">Mensagem que vai pros grupos</label>
-  <textarea id="photo-post" maxlength="2000"></textarea>
-  <h3 data-p18n="photoCreativeTitle">Etapa 3 — Foto com preço ou vídeo?</h3>
-  <div class="frow choice-row">
-    <label><input type="radio" name="photo-choice" value="image" checked> <span data-p18n="photoChoiceImage">Foto com o preço por cima</span></label>
-    <label><input type="radio" name="photo-choice" value="video"> <span data-p18n="photoChoiceVideo">Vídeo do produto</span></label>
-    <label><input type="radio" name="photo-choice" value="both"> <span data-p18n="photoChoiceBoth">Os dois</span></label>
-  </div>
-  <details class="advanced"><summary>Opções avançadas de imagem e vídeo</summary>
-  <div class="frow">
-    <div><label for="photo-style" data-p18n="photoStyle">Estilo da foto</label><select id="photo-style"><option value="classic">Clássica (escura)</option><option value="promo">Promoção (laranja)</option><option value="minimal">Minimalista (clara)</option></select></div>
-    <div><label for="photo-cta" data-p18n="photoCta">Frase na foto</label><input id="photo-cta" value="Peça pelo link" maxlength="30"></div>
-    <div><label><input type="checkbox" id="photo-format-square" checked> <span data-p18n="photoSquare">Foto quadrada (pros grupos)</span></label><br>
-    <label><input type="checkbox" id="photo-format-story" checked> <span data-p18n="photoStory">Foto alta (pro status)</span></label></div>
-  </div>
-  <div class="frow">
-    <div><label for="photo-motion" data-p18n="photoMotion">Como o vídeo se mexe?</label><input id="photo-motion" maxlength="1000"></div>
-    <div><label for="photo-video-duration" data-p18n="photoDuration">Tamanho do vídeo</label><select id="photo-video-duration"><option value="4">4s</option><option value="6">6s</option><option value="8" selected>8s</option><option value="10">10s</option><option value="15">15s</option></select></div>
-    <div><label for="photo-video-aspect" data-p18n="photoAspect">Vídeo em pé ou quadrado?</label><select id="photo-video-aspect"><option value="story">Story (9:16)</option><option value="square">Quadrado (1:1)</option></select></div>
-  </div>
-  </details>
-  <p class="sub" data-p18n="photoVideoNote">O vídeo demora alguns minutos pra ficar pronto. Se ele não estiver ligado na sua conta, a foto continua funcionando.</p>
-  <div class="frow">
-    <label><input type="checkbox" id="photo-paylink" checked> <span data-p18n="photoPayLink">Criar link pra pessoa pagar no Pix</span></label>
-  </div>
-  <details class="advanced"><summary>Outras opções (não precisa)</summary>
-  <div class="frow">
-    <label><input type="checkbox" id="photo-create-product"> <span data-p18n="photoCreateProduct">Guardar também na minha lista de produtos</span></label>
-    <div><label for="photo-group-number" data-p18n="photoGroupNumber">Número do grupo de quem vende (se tiver)</label><input id="photo-group-number" type="number" min="1" step="1"></div>
-  </div></details>
-  <p class="sub" data-p18n="photoSplitNote">Sobre cada venda incide a taxa da plataforma; o saldo fica disponível em Recebimentos. Para sacar, cadastre sua chave Pix em Configurações.</p>
-  <button class="btn" type="button" id="photo-save" data-p18n="photoSave">Etapa 4 — Guardar meu produto</button>
-  <div id="photo-result" style="margin-top:14px"></div>
-  <div id="photo-share" hidden>
-    <div class="divider"></div>
-    <h3 data-p18n="photoShareTitle">Pronto! Divulgar nos grupos</h3>
-    <label data-p18n="photoShareGroups">Pra quais grupos?</label>
-    <div id="photo-share-groups" style="margin:8px 0 12px"></div>
-    <div class="frow">
-      <div><label for="photo-share-media" data-p18n="photoShareMedia">Mandar foto, vídeo ou só texto?</label><select id="photo-share-media"></select></div>
-      <div><label for="photo-share-when" data-p18n="photoShareWhen">Que dia e hora sai?</label><input id="photo-share-when" type="datetime-local"></div>
-    </div>
-    <label for="photo-share-text" data-p18n="photoShareText">Mensagem (o link pra pagar entra no fim)</label>
-    <textarea id="photo-share-text" maxlength="4000"></textarea>
-    <button class="btn" type="button" id="photo-share-go" data-p18n="photoShareGo">Divulgar nos grupos</button>
-    <div id="photo-share-msg" style="margin-top:10px"></div>
-  </div>
-</div>
-<div class="card">
   <div class="card-head"><span class="card-ico hot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11v3l4 1 11 5V5L7 10l-4 1z"/><path d="M7 15v4a2 2 0 0 0 4 0v-3.2"/><path d="M18 9a4 4 0 0 1 0 7"/></svg></span>
-  <div><h2>Produtos cadastrados</h2><p class="sub">Anúncios criados, prontos para divulgar nos grupos.</p></div></div>
+  <div><h2>Produtos cadastrados</h2><p class="sub">Catálogo de anúncios criados. Para criar e agendar, use <a href="#criar-anuncio" data-goto="criar-anuncio">Criar Anúncio</a>.</p></div></div>
   <div id="ad-msg"></div>
   <div class="table-wrap"><table><thead><tr><th>Produto</th><th>Onde vende</th><th>Preço</th><th><span class="sr-only">Ações</span></th></tr></thead>
   <tbody id="ad-rows"><tr><td colspan="4" class="mut">Um instante...</td></tr></tbody></table></div>
   <div class="divider"></div>
-  <details class="advanced"><summary>Adicionar produto sem foto</summary>
-  <form id="ad-form">
-  <div class="frow">
-  <div><label for="ad-title">Nome do produto</label><input id="ad-title" required></div>
-  <div><label for="ad-market">Onde você vende?</label><select id="ad-market"><option value="shopee">Shopee</option><option value="tiktok">TikTok Shop</option><option value="mercado_livre">Mercado Livre</option><option value="outro">Outro</option></select></div>
-  <div><label for="ad-price">Preço (R$)</label><input id="ad-price" type="number" min="0" step="0.01" placeholder="49,90"></div>
-  <div><label for="ad-url">Link do produto (cole aqui)</label><input id="ad-url" type="url" placeholder="https://..."></div>
-  </div>
-  <button class="btn" type="submit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Guardar produto</button>
-  </form></details>
 </div>
 </section>
 
@@ -690,7 +758,7 @@ function renderProviderAlert(){
 }
 const QUEUE_STATUS={queued:['b-blue','Esperando a hora'],sent:['b-ok','Já saiu'],failed:['b-err','Não saiu'],skipped:['b-mut','Não saiu'],cancelled:['b-mut','Você cancelou']};
 let waConns=null,waGroups=null,waQueue=null,affRows=null,adRows=null,planName='—';
-async function loadWhatsApp(){await loadWaConns();await loadWaGroups();await loadWaQueue();}
+async function loadWhatsApp(){await loadWaConns();await loadWaGroups();await loadWaQueue();if(typeof fillWaManage==='function')fillWaManage();}
 async function loadWaConns(){
   try{
     waConns=await api('/api/whatsapp-connections');renderOverview();
@@ -1261,8 +1329,8 @@ document.addEventListener('click',async(ev)=>{
 });
 
 // ---------- Dashboard: navegação por seções + visão geral ----------
-const SECTIONS=['visao-geral','whatsapp','ia','afiliados','anuncios','recebimentos','configuracoes','vendas'];
-const PAGE_HEAD={'visao-geral':['Início','Resumo da operação e próximos passos.'],'whatsapp':['WhatsApp','Seu número, seus grupos e as mensagens agendadas.'],'ia':['IA dos grupos','A IA escreve, responde e barra spam nos grupos.'],'afiliados':['Afiliados','Afiliados, comissões e acumulado por pessoa.'],'anuncios':['Produtos','Crie anúncios e divulgue nos grupos.'],'recebimentos':['Recebimentos','Saldo, taxas e saque.'],'configuracoes':['Configurações','Conta, plano, IA e recebimentos.'],'vendas':['Registrar venda','Vendas fora do link de pagamento.']};
+const SECTIONS=['visao-geral','criar-anuncio','whatsapp','ia','afiliados','anuncios','recebimentos','configuracoes','vendas'];
+const PAGE_HEAD={'visao-geral':['Início','Resumo da operação e próximos passos.'],'criar-anuncio':['Criar Anúncio','Crie, escolha o criativo e agende nos grupos.'],'whatsapp':['WhatsApp','Seu número, seus grupos e as mensagens agendadas.'],'ia':['IA dos grupos','Respostas e moderação nos grupos.'],'afiliados':['Afiliados','Afiliados, comissões e acumulado por pessoa.'],'anuncios':['Produtos','Catálogo de anúncios cadastrados.'],'recebimentos':['Recebimentos','Saldo, taxas e saque.'],'configuracoes':['Configurações','Conta, plano, IA e recebimentos.'],'vendas':['Registrar venda','Vendas fora do link de pagamento.']};
 function showSection(id){
   if(!SECTIONS.includes(id)) id='visao-geral';
   SECTIONS.forEach(s=>{const el=$(s);if(el)el.hidden=s!==id;});
@@ -1292,7 +1360,7 @@ function renderJourney(){
     {t:'Sincronize os grupos',d:'Importe os grupos do número conectado.',done:!!(waGroups&&waGroups.length),go:'whatsapp',cta:'Sincronizar grupos'},
     {t:'Configure a IA',d:'Conecte sua chave ou use os créditos do plano.',done:aiConfigured||(creditsAvailable>0),go:'configuracoes',cta:'Configurar IA'},
     {t:'Cadastre sua chave Pix',d:'Destino dos saques das suas vendas.',done:!!(recvData&&recvData.account&&recvData.account.pix_key),go:'configuracoes',cta:'Cadastrar chave Pix'},
-    {t:'Crie seu primeiro anúncio',d:'A partir de uma foto do produto.',done:!!(adRows&&adRows.length),go:'anuncios',cta:'Criar anúncio'},
+    {t:'Crie seu primeiro anúncio',d:'A partir de uma foto do produto.',done:!!(adRows&&adRows.length),go:'criar-anuncio',cta:'Criar anúncio'},
   ];
   const doneCount=steps.filter(x=>x.done).length;
   if(doneCount===steps.length){el.hidden=true;return;}
@@ -1330,6 +1398,118 @@ function renderChart(){
 }
 
 
+
+// ---------- Gerenciamento completo do WhatsApp ----------
+let waChats=[],waOpenChat=null;
+function waManageConn(){const el=$('wa-manage-conn');return el&&el.value?el.value:null;}
+async function waManage(body){
+  const id=waManageConn();if(!id)throw new Error('Conecte um número primeiro.');
+  return api('/api/whatsapp-connections/'+id+'/manage',{method:'POST',body:JSON.stringify(body)});
+}
+function fillWaManage(){
+  const sel=$('wa-manage-conn');if(!sel)return;
+  const cur=sel.value;
+  sel.innerHTML=(waConns||[]).filter(c=>c.status==='connected').map(c=>'<option value="'+c.id+'">'+esc(c.label||c.phone||('Número '+c.id))+'</option>').join('')||'<option value="">Nenhum número conectado</option>';
+  if(cur)sel.value=cur;
+  const gs=$('wa-manage-group');
+  const connId=sel.value?Number(sel.value):null;
+  if(gs)gs.innerHTML=(waGroups||[]).filter(g=>g.group_jid&&(!connId||!g.connection_id||Number(g.connection_id)===connId)).map(g=>'<option value="'+esc(g.group_jid)+'">'+esc(g.name)+'</option>').join('')||'<option value="">Nenhum grupo sincronizado neste número</option>';
+}
+function renderWaChats(){
+  const q=($('wa-chat-search').value||'').toLowerCase();
+  const rows=waChats.filter(c=>!q||String(c.name||'').toLowerCase().includes(q)||c.jid.includes(q));
+  $('wa-chat-list').innerHTML=rows.length?rows.map(c=>'<button type="button" class="btn btn-ghost" style="display:flex;width:100%;justify-content:space-between;margin:4px 0;text-align:left" data-wa-chat="'+esc(c.jid)+'"><span><b>'+esc(c.name||c.jid.replace(/@.*/,''))+'</b>'+(c.is_group?' <span class="mut">(grupo)</span>':'')+'<br><span class="mut">'+esc(String(c.last_text||'').slice(0,80))+'</span></span>'+(c.unread?'<span class="badge b-warn">'+c.unread+' novas</span>':'')+'</button>').join('')
+    :'<p class="mut">Nenhuma conversa encontrada. Atualize as conversas ou aguarde mensagens chegarem.</p>';
+}
+async function loadWaChats(){
+  try{const d=await waManage({action:'chats'});waChats=d.chats||[];renderWaChats();}
+  catch(e){msg('wa-chat-msg',e.message,false);}
+}
+async function openWaChat(jid,name){
+  waOpenChat=jid;$('wa-chat-pane').hidden=false;$('wa-chat-title').textContent=name||jid.replace(/@.*/,'');
+  $('wa-chat-messages').innerHTML='<p class="mut">Carregando...</p>';
+  try{
+    const d=await waManage({action:'messages',jid});
+    const msgs=d.messages||[];
+    $('wa-chat-messages').innerHTML=msgs.length?msgs.map(m=>'<div style="align-self:'+(m.fromMe?'flex-end':'flex-start')+';background:'+(m.fromMe?'#dcf8c6':'#f1f5f9')+';border-radius:12px;padding:10px 14px;max-width:85%">'+(m.pushName&&!m.fromMe?'<b>'+esc(m.pushName)+'</b><br>':'')+esc(m.text||('['+(m.mediaType||'mídia')+']'))+'</div>').join('')
+      :'<p class="mut">Sem mensagens nesta conversa ainda.</p>';
+    $('wa-chat-messages').scrollTop=$('wa-chat-messages').scrollHeight;
+    const unread=msgs.filter(m=>!m.fromMe&&m.id).map(m=>m.id);
+    if(unread.length)waManage({action:'mark-read',jid,message_ids:unread}).catch(()=>{});
+  }catch(e){msg('wa-chat-msg',e.message,false);}
+}
+function fileToDataUri(input){return new Promise((resolve,reject)=>{const f=input.files&&input.files[0];if(!f)return resolve(null);if(f.size>8*1024*1024)return reject(new Error('Arquivo grande demais (máx. 8 MB).'));const r=new FileReader();r.onload=()=>resolve({data:r.result,name:f.name});r.onerror=()=>reject(new Error('Não foi possível ler o arquivo.'));r.readAsDataURL(f);});}
+document.addEventListener('click',async(ev)=>{
+  const chatBtn=ev.target.closest('[data-wa-chat]');
+  if(chatBtn){const c=waChats.find(x=>x.jid===chatBtn.dataset.waChat);openWaChat(chatBtn.dataset.waChat,c&&c.name);return;}
+  const partBtn=ev.target.closest('[data-wa-part]');
+  if(partBtn){
+    const op=partBtn.dataset.waPart,participant=partBtn.dataset.jid;
+    const labels={remove:'Remover esta pessoa do grupo?',promote:'Tornar esta pessoa administradora?',demote:'Tirar o cargo de administrador desta pessoa?'};
+    if(!confirm(labels[op]))return;
+    try{await waManage({action:'group-participant',jid:$('wa-manage-group').value,op,participant});msg('wa-manage-msg','Feito.',true);loadWaParticipants();}
+    catch(e){msg('wa-manage-msg',e.message,false);}
+  }
+});
+async function loadWaParticipants(){
+  const jid=$('wa-manage-group').value;if(!jid){msg('wa-manage-msg','Sincronize os grupos primeiro.',false);return;}
+  $('wa-participants').innerHTML='<p class="mut">Carregando...</p>';
+  try{
+    const d=await waManage({action:'group-participants',jid});
+    $('wa-participants').innerHTML=(d.participants||[]).map(x=>'<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid #e5e7eb"><span><b>'+esc(x.name||x.jid.replace(/@.*/,''))+'</b>'+(x.admin?' <span class="badge b-ok">admin</span>':'')+'</span><span>'
+      +(x.admin?'<button type="button" class="btn btn-ghost" data-wa-part="demote" data-jid="'+esc(x.jid)+'">Tirar admin</button>':'<button type="button" class="btn btn-ghost" data-wa-part="promote" data-jid="'+esc(x.jid)+'">Tornar admin</button>')
+      +' <button type="button" class="btn btn-danger" data-wa-part="remove" data-jid="'+esc(x.jid)+'">Remover</button></span></div>').join('')||'<p class="mut">Nenhum participante encontrado.</p>';
+  }catch(e){msg('wa-manage-msg',e.message,false);}
+}
+function bindWaManage(){
+  if(!$('wa-chats-load'))return;
+  $('wa-chats-load').addEventListener('click',loadWaChats);
+  $('wa-manage-conn').addEventListener('change',()=>{fillWaManage();waChats=[];renderWaChats();$('wa-chat-pane').hidden=true;waOpenChat=null;});
+  $('wa-chat-search').addEventListener('input',renderWaChats);
+  $('wa-chat-send').addEventListener('click',async()=>{
+    if(!waOpenChat)return;
+    try{
+      const file=await fileToDataUri($('wa-chat-file'));
+      await waManage({action:'send',jid:waOpenChat,text:$('wa-chat-reply').value.trim(),media_base64:file?file.data:null,file_name:file?file.name:null});
+      $('wa-chat-reply').value='';$('wa-chat-file').value='';
+      msg('wa-chat-msg','Mensagem enviada.',true);openWaChat(waOpenChat,$('wa-chat-title').textContent);
+    }catch(e){msg('wa-chat-msg',e.message,false);}
+  });
+  $('wa-participants-load').addEventListener('click',loadWaParticipants);
+  $('wa-participant-add').addEventListener('click',async()=>{
+    try{await waManage({action:'group-participant',jid:$('wa-manage-group').value,op:'add',number:$('wa-participant-number').value});
+      $('wa-participant-number').value='';msg('wa-manage-msg','Participante adicionado.',true);loadWaParticipants();}
+    catch(e){msg('wa-manage-msg',e.message,false);}
+  });
+  $('wa-group-save').addEventListener('click',async()=>{
+    try{await waManage({action:'group-update',jid:$('wa-manage-group').value,subject:$('wa-group-subject').value.trim()||undefined,description:$('wa-group-description').value.trim()||undefined,setting:$('wa-group-setting').value||undefined});
+      msg('wa-manage-msg','Grupo salvo.',true);loadWaGroups();}
+    catch(e){msg('wa-manage-msg',e.message,false);}
+  });
+  $('wa-group-leave').addEventListener('click',async()=>{
+    if(!confirm('Sair deste grupo? Você para de receber e enviar mensagens nele.'))return;
+    try{await waManage({action:'group-leave',jid:$('wa-manage-group').value});msg('wa-manage-msg','Você saiu do grupo.',true);loadWaGroups();}
+    catch(e){msg('wa-manage-msg',e.message,false);}
+  });
+  $('wa-group-create').addEventListener('click',async()=>{
+    try{await waManage({action:'group-create',subject:$('wa-new-group-name').value.trim(),participants:$('wa-new-group-participants').value.split(',').map(x=>x.trim()).filter(Boolean)});
+      msg('wa-manage-msg','Grupo criado. Sincronize os grupos para ele aparecer na lista.',true);loadWaGroups();}
+    catch(e){msg('wa-manage-msg',e.message,false);}
+  });
+  $('wa-profile-load').addEventListener('click',async()=>{
+    try{const d=await waManage({action:'profile'});const pr=d.profile||{};
+      $('wa-profile-view').innerHTML=(pr.picture?'<img src="'+esc(pr.picture)+'" alt="" style="width:64px;height:64px;border-radius:50%;vertical-align:middle;margin-right:10px">':'')+'<b>'+esc(pr.name||'Sem nome')+'</b> '+(pr.status?('— '+esc(pr.status)):'');
+      if(pr.name)$('wa-profile-name').value=pr.name;if(pr.status)$('wa-profile-status').value=pr.status;
+    }catch(e){msg('wa-profile-msg',e.message,false);}
+  });
+  $('wa-profile-save').addEventListener('click',async()=>{
+    try{const file=await fileToDataUri($('wa-profile-file'));
+      await waManage({action:'profile-update',name:$('wa-profile-name').value.trim(),status:$('wa-profile-status').value.trim()||undefined,picture_base64:file?file.data:null});
+      msg('wa-profile-msg','Perfil salvo.',true);}
+    catch(e){msg('wa-profile-msg',e.message,false);}
+  });
+}
+bindWaManage();
 </script>
 <script src="/i18n.js"></script>
 <script src="/checkout.js"></script>

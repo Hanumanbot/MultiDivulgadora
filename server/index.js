@@ -596,6 +596,24 @@ CREATE TABLE IF NOT EXISTS moderation_events (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_moderation_events_tenant ON moderation_events(tenant_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS whatsapp_messages (
+  id SERIAL PRIMARY KEY,
+  tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  connection_id INTEGER REFERENCES whatsapp_connections(id) ON DELETE CASCADE,
+  chat_jid TEXT NOT NULL,
+  participant_jid TEXT,
+  participant_name TEXT,
+  wa_message_id TEXT,
+  direction TEXT NOT NULL DEFAULT 'in' CHECK (direction IN ('in','out')),
+  body TEXT,
+  media_type TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_wa_messages_wa
+  ON whatsapp_messages(connection_id, chat_jid, wa_message_id, direction)
+  WHERE wa_message_id IS NOT NULL AND wa_message_id <> '';
+CREATE INDEX IF NOT EXISTS idx_wa_messages_chat ON whatsapp_messages(tenant_id, connection_id, chat_jid, created_at DESC);
 `);
   whatsappSchemaReady = true;
   return true;
@@ -622,6 +640,55 @@ async function ensureProductSchema() {
   await pool.query("-- Pacote Produto (17/12/2026): login do afiliado, taxa de entrada com\n-- split, cr\u00e9ditos de IA por plano e recupera\u00e7\u00e3o de senha.\n-- Idempotente nos 3 lugares: db/init.sql, db/migrate-product.sql e\n-- ensureProductSchema() em server/index.js.\n\n-- Afiliado ganha senha pr\u00f3pria e status de taxa de entrada pendente.\nALTER TABLE affiliates ADD COLUMN IF NOT EXISTS password_hash TEXT;\nALTER TABLE affiliates ADD COLUMN IF NOT EXISTS entry_fee_amount_cents INTEGER\n  CHECK (entry_fee_amount_cents IS NULL OR entry_fee_amount_cents >= 0);\nALTER TABLE affiliates ADD COLUMN IF NOT EXISTS entry_fee_paid_at TIMESTAMPTZ;\nALTER TABLE affiliates DROP CONSTRAINT IF EXISTS affiliates_status_check;\nALTER TABLE affiliates ADD CONSTRAINT affiliates_status_check\n  CHECK (status IN ('active','paused','pending_payment'));\n\n-- Tokens de uso \u00fanico (convite do afiliado e recupera\u00e7\u00e3o de senha).\n-- S\u00f3 o hash SHA-256 do token fica no banco; o token puro nunca \u00e9 logado.\nCREATE TABLE IF NOT EXISTS auth_tokens (\n  id SERIAL PRIMARY KEY,\n  purpose TEXT NOT NULL CHECK (purpose IN ('affiliate_invite','password_reset')),\n  tenant_id INTEGER REFERENCES tenants(id) ON DELETE CASCADE,\n  user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,\n  affiliate_id INTEGER REFERENCES affiliates(id) ON DELETE CASCADE,\n  token_hash TEXT NOT NULL UNIQUE,\n  expires_at TIMESTAMPTZ NOT NULL,\n  used_at TIMESTAMPTZ,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT now()\n);\nCREATE INDEX IF NOT EXISTS idx_auth_tokens_lookup\n  ON auth_tokens(purpose, token_hash);\n\n-- Sess\u00e3o do afiliado: separada da sess\u00e3o do lojista (cookie pr\u00f3prio).\nCREATE TABLE IF NOT EXISTS affiliate_sessions (\n  id SERIAL PRIMARY KEY,\n  token_hash TEXT NOT NULL UNIQUE,\n  affiliate_id INTEGER NOT NULL REFERENCES affiliates(id) ON DELETE CASCADE,\n  tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,\n  expires_at TIMESTAMPTZ NOT NULL,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT now()\n);\nCREATE INDEX IF NOT EXISTS idx_affiliate_sessions_token\n  ON affiliate_sessions(token_hash);\n\n-- Cobran\u00e7a da taxa de entrada do afiliado: conta Woovi da Multi com split\n-- para a subconta do lojista (mesmo desenho dos produtos).\nCREATE TABLE IF NOT EXISTS affiliate_entry_charges (\n  id SERIAL PRIMARY KEY,\n  tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,\n  affiliate_id INTEGER NOT NULL REFERENCES affiliates(id) ON DELETE CASCADE,\n  correlation_id TEXT NOT NULL UNIQUE,\n  payment_link_url TEXT,\n  br_code TEXT,\n  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),\n  platform_fee_pct NUMERIC(6,2),\n  platform_fee_cents INTEGER NOT NULL DEFAULT 0 CHECK (platform_fee_cents >= 0),\n  seller_amount_cents INTEGER NOT NULL DEFAULT 0 CHECK (seller_amount_cents >= 0),\n  subaccount_pix_key TEXT,\n  status TEXT NOT NULL DEFAULT 'pending'\n    CHECK (status IN ('pending','paid','cancelled','expired')),\n  paid_at TIMESTAMPTZ,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),\n  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()\n);\nCREATE INDEX IF NOT EXISTS idx_aff_entry_charges_affiliate\n  ON affiliate_entry_charges(affiliate_id, created_at DESC);\n\n-- Cr\u00e9ditos de IA por plano (desenho aprovado em 13/12/2026).\n-- Saldo em lotes: inclu\u00eddos do plano (n\u00e3o acumulam, renovam por m\u00eas;\n-- Free = 25 uma \u00fanica vez) e pacotes comprados (validade de 90 dias).\nCREATE TABLE IF NOT EXISTS ai_credit_accounts (\n  tenant_id INTEGER PRIMARY KEY REFERENCES tenants(id) ON DELETE CASCADE,\n  included_period TEXT,\n  included_granted INTEGER NOT NULL DEFAULT 0 CHECK (included_granted >= 0),\n  free_granted BOOLEAN NOT NULL DEFAULT false,\n  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()\n);\nCREATE TABLE IF NOT EXISTS ai_credit_lots (\n  id SERIAL PRIMARY KEY,\n  tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,\n  source TEXT NOT NULL CHECK (source IN ('included','purchased')),\n  amount INTEGER NOT NULL CHECK (amount > 0),\n  remaining INTEGER NOT NULL CHECK (remaining >= 0),\n  period TEXT,\n  reference TEXT UNIQUE,\n  expires_at TIMESTAMPTZ,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT now()\n);\nCREATE INDEX IF NOT EXISTS idx_ai_credit_lots_tenant\n  ON ai_credit_lots(tenant_id, source, expires_at);\nCREATE TABLE IF NOT EXISTS ai_credit_ledger (\n  id SERIAL PRIMARY KEY,\n  tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,\n  kind TEXT NOT NULL CHECK (kind IN\n    ('included_grant','purchase','debit','expire','adjustment')),\n  credits INTEGER NOT NULL,\n  balance_after INTEGER NOT NULL,\n  description TEXT,\n  reference TEXT UNIQUE,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT now()\n);\nCREATE INDEX IF NOT EXISTS idx_ai_credit_ledger_tenant\n  ON ai_credit_ledger(tenant_id, created_at DESC);\n-- Reserva antes de gerar; d\u00e9bito s\u00f3 no sucesso (commit), falha libera.\nCREATE TABLE IF NOT EXISTS ai_credit_reservations (\n  id SERIAL PRIMARY KEY,\n  tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,\n  credits INTEGER NOT NULL CHECK (credits > 0),\n  kind TEXT NOT NULL,\n  status TEXT NOT NULL DEFAULT 'reserved'\n    CHECK (status IN ('reserved','committed','released')),\n  reference TEXT NOT NULL UNIQUE,\n  expires_at TIMESTAMPTZ NOT NULL,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),\n  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()\n);\nCREATE INDEX IF NOT EXISTS idx_ai_credit_reservations_tenant\n  ON ai_credit_reservations(tenant_id, status);\n-- Compra de pacote de cr\u00e9ditos (Pix OpenPix ou cart\u00e3o Stripe); o webhook\n-- confirmado credita o lote, idempotente por (provider, external_id).\nCREATE TABLE IF NOT EXISTS ai_credit_purchases (\n  id SERIAL PRIMARY KEY,\n  tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,\n  provider TEXT NOT NULL CHECK (provider IN ('stripe','openpix')),\n  external_id TEXT NOT NULL,\n  pack TEXT NOT NULL,\n  credits INTEGER NOT NULL CHECK (credits > 0),\n  currency TEXT NOT NULL,\n  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),\n  status TEXT NOT NULL DEFAULT 'pending'\n    CHECK (status IN ('pending','paid','failed','cancelled','expired')),\n  paid_at TIMESTAMPTZ,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),\n  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),\n  UNIQUE (provider, external_id)\n);\nCREATE INDEX IF NOT EXISTS idx_ai_credit_purchases_tenant\n  ON ai_credit_purchases(tenant_id, created_at DESC);\n\n-- V\u00eddeo gerado com cr\u00e9ditos da plataforma: reserva ligada \u00e0 m\u00eddia para\n-- debitar s\u00f3 quando o v\u00eddeo fica pronto (falha libera a reserva).\nALTER TABLE ad_media ADD COLUMN IF NOT EXISTS credit_reservation_id INTEGER\n  REFERENCES ai_credit_reservations(id) ON DELETE SET NULL;\nALTER TABLE ad_media ADD COLUMN IF NOT EXISTS credit_cost INTEGER\n  CHECK (credit_cost IS NULL OR credit_cost >= 0);\nALTER TABLE ad_media ADD COLUMN IF NOT EXISTS funding TEXT\n  CHECK (funding IS NULL OR funding IN ('byok','credits'));\n");
   productSchemaReady = true;
   return true;
+}
+
+
+// Histórico local de conversas (webhook + envios pela plataforma).
+async function storeWhatsappMessage(instanceName, m) {
+  if (!pool || !m || !m.remoteJid) return;
+  await ensureWhatsappSchema();
+  const cr = await query('SELECT id, tenant_id FROM whatsapp_connections WHERE instance_name=$1', [instanceName]);
+  if (!cr.rows.length) return;
+  await query(
+    `INSERT INTO whatsapp_messages (tenant_id, connection_id, chat_jid, participant_jid, participant_name, wa_message_id, direction, body, media_type)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING`,
+    [cr.rows[0].tenant_id, cr.rows[0].id, m.remoteJid, m.participant || null, m.pushName || null,
+     m.id || null, m.fromMe ? 'out' : 'in', m.text || null, m.mediaType || null]);
+}
+function waTextOf(msg) {
+  const mm = (msg && msg.message) || {};
+  return mm.conversation || (mm.extendedTextMessage && mm.extendedTextMessage.text)
+    || (mm.imageMessage && mm.imageMessage.caption) || (mm.videoMessage && mm.videoMessage.caption)
+    || (msg && (msg.text || msg.body)) || '';
+}
+function waMediaTypeOf(msg) {
+  const mm = (msg && msg.message) || {};
+  if (mm.imageMessage) return 'image';
+  if (mm.videoMessage) return 'video';
+  if (mm.audioMessage) return 'audio';
+  if (mm.documentMessage) return 'document';
+  if (mm.stickerMessage) return 'sticker';
+  return null;
+}
+function normalizeWaMessage(msg) {
+  const key = (msg && msg.key) || {};
+  return {
+    id: key.id || msg.id || null,
+    remoteJid: key.remoteJid || msg.remoteJid || null,
+    participant: key.participant || msg.participant || null,
+    fromMe: !!(key.fromMe || msg.fromMe),
+    pushName: msg.pushName || null,
+    text: waTextOf(msg),
+    mediaType: waMediaTypeOf(msg),
+    timestamp: msg.messageTimestamp || msg.timestamp || null,
+  };
+}
+function validWaJid(jid) {
+  return typeof jid === 'string' && /^[0-9]{5,20}(@s\.whatsapp\.net|@g\.us)$/.test(jid.trim());
+}
+function waNumberToJid(v) {
+  const d = String(v || '').replace(/\D/g, '');
+  return d.length >= 10 && d.length <= 15 ? d + '@s.whatsapp.net' : null;
 }
 
 // Chamada à Evolution com timeout. Erros carregam .status (HTTP) ou
@@ -3208,6 +3275,7 @@ async function handle(req, res) {
         // Responde já ao webhook; IA/delay rodam em segundo plano.
         setImmediate(() => {
           for (const m of msgs) {
+            storeWhatsappMessage(instanceName, m).catch(() => {});
             processGroupMessage(instanceName, m).catch((e) => console.error('[ia-grupos] erro:', e.message));
           }
         });
@@ -4604,6 +4672,212 @@ async function handle(req, res) {
       console.error('[whatsapp] ação falhou:', action, e.status || '', e.message);
       if (e.unreachable) return send(res, 502, { error: 'Evolution API inalcançável no momento — tente novamente em instantes.' });
       if (e.evolution) return send(res, 502, { error: e.message });
+      return serverError(res, e);
+    }
+  }
+
+
+  // --- Gerenciamento completo do WhatsApp (conversas, grupos, perfil) ---
+  const waManage = p.match(/^\/api\/whatsapp-connections\/(\d+)\/manage$/);
+  if (waManage && method === 'POST') {
+    if (!requireDb(res)) return;
+    try {
+      await ensureWhatsappSchema();
+      const cr = await query('SELECT id, tenant_id, label, phone, status, instance_name FROM whatsapp_connections WHERE id=$1 AND tenant_id=$2', [waManage[1], req.session.tenantId]);
+      if (!cr.rows.length) return send(res, 404, { error: 'Conexão não encontrada ou de outra conta' });
+      const conn = cr.rows[0];
+      const body = await readJson(req, 12 * 1024 * 1024);
+      const action = String(body.action || '');
+      const readOnly = ['chats','messages','contacts','group-participants','profile','mark-read'].includes(action);
+      if (!readOnly && req.session.role !== 'owner' && !req.session.is_admin) return send(res, 403, { error: 'Só o dono da conta pode gerenciar o WhatsApp' });
+      if (!evolutionConfigured()) return send(res, 503, { error: 'WhatsApp não configurado no servidor.', provider_configured: false });
+      if (!conn.instance_name) return send(res, 409, { error: 'Conecte o número pelo QR Code primeiro.' });
+      const inst = encodeURIComponent(conn.instance_name);
+      const status = await refreshConnectionStatus(conn).catch((e) => { if (e.unreachable) throw e; return conn.status; });
+      if (status !== 'connected') return send(res, 409, { error: 'Número não conectado — escaneie o QR Code e tente de novo.' });
+      const jid = typeof body.jid === 'string' ? body.jid.trim() : '';
+      const needJid = () => { if (!validWaJid(jid)) { send(res, 400, { error: 'Conversa inválida' }); return false; } return true; };
+      const needGroup = () => { if (!jid.endsWith('@g.us') || !validWaJid(jid)) { send(res, 400, { error: 'Grupo inválido' }); return false; } return true; };
+
+      if (action === 'chats') {
+        let chats = [];
+        try {
+          const data = await evolutionRequest('POST', '/chat/findChats/' + inst, {}, 60000);
+          const rows = Array.isArray(data) ? data : (data && (data.chats || data.data)) || [];
+          chats = rows.map((c) => {
+            const cj = c.remoteJid || c.id || (c.key && c.key.remoteJid) || '';
+            const last = c.lastMessage || c.message || {};
+            return { jid: cj, name: c.pushName || c.name || c.subject || null,
+              is_group: String(cj).endsWith('@g.us'),
+              unread: Number(c.unreadCount || c.unread || 0) || 0,
+              last_text: waTextOf(last) || c.lastMessageText || '',
+              last_at: c.updatedAt || c.timestamp || (last && last.messageTimestamp) || null };
+          }).filter((c) => validWaJid(c.jid));
+        } catch (e) { if (e.unreachable) throw e; /* cai para o histórico local */ }
+        if (!chats.length) {
+          const r = await query(
+            `SELECT chat_jid, MAX(created_at) AS last_at,
+                    (ARRAY_AGG(body ORDER BY created_at DESC))[1] AS last_text,
+                    (ARRAY_AGG(participant_name ORDER BY created_at DESC))[1] AS name
+               FROM whatsapp_messages WHERE tenant_id=$1 AND connection_id=$2
+              GROUP BY chat_jid ORDER BY last_at DESC LIMIT 100`, [req.session.tenantId, conn.id]);
+          chats = r.rows.map((c) => ({ jid: c.chat_jid, name: c.name, is_group: c.chat_jid.endsWith('@g.us'), unread: 0, last_text: c.last_text || '', last_at: c.last_at }));
+        }
+        // Nome dos grupos conhecidos localmente quando a Evolution não manda.
+        const gr = await query('SELECT group_jid, name FROM whatsapp_groups WHERE tenant_id=$1 AND group_jid IS NOT NULL', [req.session.tenantId]);
+        const names = new Map(gr.rows.map((g) => [g.group_jid, g.name]));
+        chats.forEach((c) => { if (!c.name && names.has(c.jid)) c.name = names.get(c.jid); });
+        return send(res, 200, { chats: chats.slice(0, 100) });
+      }
+      if (action === 'messages') {
+        if (!needJid()) return;
+        let messages = [];
+        try {
+          const data = await evolutionRequest('POST', '/chat/findMessages/' + inst,
+            { where: { key: { remoteJid: jid } }, page: 1, offset: 50 }, 60000);
+          const rows = Array.isArray(data) ? data : (data && ((data.messages && data.messages.records) || data.records || data.data)) || [];
+          messages = rows.map(normalizeWaMessage).filter((m) => m.text || m.mediaType);
+        } catch (e) { if (e.unreachable) throw e; }
+        if (!messages.length) {
+          const r = await query(
+            `SELECT wa_message_id AS id, chat_jid AS "remoteJid", participant_jid AS participant,
+                    participant_name AS "pushName", direction, body AS text, media_type AS "mediaType", created_at AS timestamp
+               FROM whatsapp_messages WHERE tenant_id=$1 AND connection_id=$2 AND chat_jid=$3
+              ORDER BY created_at DESC LIMIT 50`, [req.session.tenantId, conn.id, jid]);
+          messages = r.rows.reverse().map((m) => Object.assign(m, { fromMe: m.direction === 'out' }));
+        } else {
+          messages.sort((a, b) => Number(a.timestamp || 0) - Number(b.timestamp || 0));
+        }
+        return send(res, 200, { messages });
+      }
+      if (action === 'send') {
+        if (!needJid()) return;
+        const text = String(body.text || '').trim().slice(0, 4000);
+        const media = typeof body.media_base64 === 'string' ? body.media_base64 : '';
+        if (!text && !media) return send(res, 400, { error: 'Escreva a mensagem ou anexe uma foto/vídeo.' });
+        let result;
+        if (media) {
+          const m = media.match(/^data:([^;]+);base64,(.+)$/);
+          if (!m || m[2].length > 11 * 1024 * 1024) return send(res, 400, { error: 'Arquivo inválido ou grande demais (máx. ~8 MB).' });
+          const mediatype = m[1].startsWith('video/') ? 'video' : (m[1].startsWith('audio/') ? 'audio' : (m[1] === 'application/pdf' ? 'document' : 'image'));
+          result = await evolutionRequest('POST', '/message/sendMedia/' + inst, {
+            number: jid, mediatype, mimetype: m[1], caption: text || undefined,
+            media: m[2], fileName: String(body.file_name || 'arquivo').slice(0, 120),
+          }, 120000);
+        } else {
+          result = await evolutionRequest('POST', '/message/sendText/' + inst, { number: jid, text }, 60000);
+        }
+        const sentId = result && result.key && result.key.id;
+        await storeWhatsappMessage(conn.instance_name, { remoteJid: jid, id: sentId, fromMe: true, text, mediaType: media ? 'media' : null }).catch(() => {});
+        return send(res, 200, { ok: true, id: sentId || null });
+      }
+      if (action === 'mark-read') {
+        if (!needJid()) return;
+        const ids = Array.isArray(body.message_ids) ? body.message_ids.slice(0, 50) : [];
+        if (ids.length) {
+          await evolutionRequest('POST', '/chat/markMessageAsRead/' + inst, {
+            readMessages: ids.map((id) => ({ remoteJid: jid, fromMe: false, id: String(id) })),
+          }).catch(() => {});
+        }
+        return send(res, 200, { ok: true });
+      }
+      if (action === 'contacts') {
+        const data = await evolutionRequest('POST', '/chat/findContacts/' + inst, {}, 60000).catch((e) => { if (e.unreachable) throw e; return []; });
+        const rows = Array.isArray(data) ? data : (data && (data.contacts || data.data)) || [];
+        return send(res, 200, { contacts: rows.map((c) => ({ jid: c.remoteJid || c.id, name: c.pushName || c.name || null })).filter((c) => validWaJid(c.jid)).slice(0, 200) });
+      }
+      if (action === 'group-participants') {
+        if (!needGroup()) return;
+        const data = await evolutionRequest('GET', '/group/participants/' + inst + '?groupJid=' + encodeURIComponent(jid), undefined, 60000);
+        const rows = Array.isArray(data) ? data : (data && (data.participants || data.data)) || [];
+        return send(res, 200, { participants: rows.map((x) => ({
+          jid: x.id || x.jid || x.remoteJid, name: x.pushName || x.name || null,
+          admin: x.admin === 'admin' || x.admin === 'superadmin' || x.isAdmin === true ? (x.admin || 'admin') : null,
+        })).filter((x) => validWaJid(x.jid)) });
+      }
+      if (action === 'group-participant') {
+        if (!needGroup()) return;
+        const op = String(body.op || '');
+        if (!['add','remove','promote','demote'].includes(op)) return send(res, 400, { error: 'Ação inválida' });
+        const target = waNumberToJid(body.number) || (validWaJid(String(body.participant || '')) ? String(body.participant) : null);
+        if (!target) return send(res, 400, { error: 'Informe o número com DDD.' });
+        const payload = { groupJid: jid, action: op, participants: [target.replace('@s.whatsapp.net', '')] };
+        try { await evolutionRequest('POST', '/group/updateParticipant/' + inst, payload, 60000); }
+        catch (e) {
+          if (e.status === 404 || e.status === 405) await evolutionRequest('PUT', '/group/updateParticipant/' + inst, payload, 60000);
+          else throw e;
+        }
+        return send(res, 200, { ok: true });
+      }
+      if (action === 'group-create') {
+        const subject = String(body.subject || '').trim().slice(0, 100);
+        if (!subject) return send(res, 400, { error: 'Dê um nome ao grupo.' });
+        const participants = (Array.isArray(body.participants) ? body.participants : [])
+          .map((n) => String(n).replace(/\D/g, '')).filter((d) => d.length >= 10 && d.length <= 15).slice(0, 50);
+        const data = await evolutionRequest('POST', '/group/create/' + inst, {
+          subject, description: String(body.description || '').slice(0, 500), participants,
+        }, 60000);
+        const gjid = (data && (data.id || data.groupJid || (data.group && data.group.id))) || null;
+        if (gjid && validWaJid(gjid)) {
+          const limit = req.session.is_admin ? Infinity : planOf(req.session.tenant.plan).groups_limit;
+          const cnt = await query('SELECT COUNT(*)::int AS n FROM whatsapp_groups WHERE tenant_id=$1', [req.session.tenantId]);
+          if (cnt.rows[0].n < limit) {
+            await query('INSERT INTO whatsapp_groups (tenant_id, connection_id, name, group_jid, member_count) VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING',
+              [req.session.tenantId, conn.id, subject, gjid, participants.length + 1]).catch(() => {});
+          }
+        }
+        return send(res, 201, { ok: true, group_jid: gjid });
+      }
+      if (action === 'group-update') {
+        if (!needGroup()) return;
+        if (typeof body.subject === 'string' && body.subject.trim()) {
+          await evolutionRequest('POST', '/group/updateGroupSubject/' + inst, { groupJid: jid, subject: body.subject.trim().slice(0, 100) }, 60000);
+          await query('UPDATE whatsapp_groups SET name=$1 WHERE tenant_id=$2 AND group_jid=$3', [body.subject.trim().slice(0, 200), req.session.tenantId, jid]).catch(() => {});
+        }
+        if (typeof body.description === 'string' && body.description.trim()) {
+          await evolutionRequest('POST', '/group/updateGroupDescription/' + inst, { groupJid: jid, description: body.description.slice(0, 500) }, 60000);
+        }
+        if (typeof body.picture_base64 === 'string' && body.picture_base64) {
+          await evolutionRequest('POST', '/group/updateGroupPicture/' + inst, { groupJid: jid, image: body.picture_base64 }, 60000);
+        }
+        if (['announcement','not_announcement','locked','unlocked'].includes(body.setting)) {
+          await evolutionRequest('POST', '/group/updateSetting/' + inst + '?groupJid=' + encodeURIComponent(jid), { action: body.setting }, 60000);
+        }
+        return send(res, 200, { ok: true });
+      }
+      if (action === 'group-leave') {
+        if (!needGroup()) return;
+        await evolutionRequest('DELETE', '/group/leaveGroup/' + inst + '?groupJid=' + encodeURIComponent(jid), undefined, 60000);
+        await query('DELETE FROM whatsapp_groups WHERE tenant_id=$1 AND group_jid=$2', [req.session.tenantId, jid]).catch(() => {});
+        return send(res, 200, { ok: true });
+      }
+      if (action === 'profile') {
+        const data = await evolutionRequest('POST', '/chat/fetchProfile/' + inst, {}, 60000).catch((e) => { if (e.unreachable) throw e; return {}; });
+        const prof = (data && (data.profile || data)) || {};
+        return send(res, 200, { profile: {
+          name: prof.name || prof.pushName || null,
+          status: prof.status || prof.about || null,
+          picture: prof.profilePictureUrl || prof.picture || prof.profilePicUrl || null,
+          number: prof.wuid || prof.number || conn.phone || null,
+        } });
+      }
+      if (action === 'profile-update') {
+        if (typeof body.name === 'string' && body.name.trim()) {
+          await evolutionRequest('POST', '/chat/updateProfileName/' + inst, { name: body.name.trim().slice(0, 80) }, 60000);
+        }
+        if (typeof body.status === 'string' && body.status.trim()) {
+          await evolutionRequest('POST', '/chat/updateProfileStatus/' + inst, { status: body.status.slice(0, 140) }, 60000);
+        }
+        if (typeof body.picture_base64 === 'string' && body.picture_base64) {
+          await evolutionRequest('POST', '/chat/updateProfilePicture/' + inst, { picture: body.picture_base64 }, 60000);
+        }
+        return send(res, 200, { ok: true });
+      }
+      return send(res, 400, { error: 'Ação inválida' });
+    } catch (e) {
+      console.error('[whatsapp] gerenciamento falhou:', e.status || '', e.message);
+      if (e.unreachable) return send(res, 502, { error: 'WhatsApp inalcançável no momento — tente novamente em instantes.' });
+      if (e.evolution) return send(res, 502, { error: 'O WhatsApp recusou a ação. Verifique se o número está conectado e se você é administrador do grupo.' });
       return serverError(res, e);
     }
   }
