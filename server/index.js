@@ -228,7 +228,7 @@ const PLAN_PLATFORM_FEE_PCT = { free: 10, ini: 7, pro: 5, cre: 3, emp: 2 };
 // anúncio com IA/criativo (foto→anúncio, criativo, vídeo) também não entra
 // no Grátis, basta virar para true. Hoje o Grátis cria anúncio manual e
 // agenda normalmente, e a criação com IA segue liberada (créditos/chave).
-const FREE_PLAN_AI_AD_CREATION_BLOCKED = false;
+const FREE_PLAN_AI_AD_CREATION_BLOCKED = true;
 function planPrice(p, period) {
   if (!p.price_monthly) return 0;
   const v = period === 'annual' ? p.price_monthly * 0.8 : p.price_monthly;
