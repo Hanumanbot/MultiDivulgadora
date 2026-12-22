@@ -1141,10 +1141,10 @@
 
   function selectorHtml() {
     return '<span class="md-lang-selector" role="group" aria-label="' + t('language') + '" data-no-i18n ' +
-      'style="display:inline-flex;gap:2px;align-items:center;border:1px solid rgba(128,140,170,.45);border-radius:999px;padding:3px 6px;font-size:13px;line-height:1">' +
+      'style="display:inline-flex;gap:2px;align-items:center;border:1px solid rgba(128,140,170,.45);border-radius:999px;padding:2px 4px;font-size:13px;line-height:1">' +
       SUPPORTED.map(function (l) {
         return '<button type="button" data-lang-btn="' + l + '" aria-pressed="false" ' +
-          'style="border:0;background:transparent;cursor:pointer;padding:4px 7px;border-radius:999px;color:inherit;font:inherit">' +
+          'style="border:0;background:transparent;cursor:pointer;padding:11px 8px;min-height:40px;border-radius:999px;color:inherit;font:inherit">' +
           l.toUpperCase() + '</button>';
       }).join('') + '</span>';
   }

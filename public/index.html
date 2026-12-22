@@ -44,7 +44,7 @@ nav .logo{flex:none;width:170px;height:77px}
 footer .logo{width:300px;height:136px}
 @media(max-width:600px){.logo{width:150px;height:68px}footer .logo{width:240px;height:109px}}
 .links{display:flex;flex:1 1 auto;justify-content:center;gap:clamp(10px,1.4vw,22px);flex-wrap:nowrap;white-space:nowrap;font-size:15px}
-.links a{text-decoration:none;opacity:.88;font-weight:500;padding:6px 2px}.links a:hover{opacity:1;color:var(--n)}
+.links a{text-decoration:none;opacity:.88;font-weight:500;padding:11px 2px}.links a:hover{opacity:1;color:var(--n)}
 nav .btn{min-height:44px;white-space:nowrap;padding:0 18px}
 .navbtns{display:flex;align-items:center;gap:10px;flex:none}
 .burger{display:none;flex:none;width:44px;height:44px;border:2px solid #ffffff55;border-radius:12px;background:transparent;color:#fff;font-size:20px;cursor:pointer;align-items:center;justify-content:center}
@@ -62,7 +62,7 @@ nav .btn{min-height:44px;white-space:nowrap;padding:0 18px}
  nav .btn.pri{display:none}
  .md-lang-selector{font-size:12px!important;padding:2px 4px!important}
 }
-@media(max-width:420px){nav .logo{width:96px!important;height:44px!important}}
+@media(max-width:420px){nav .wrap{gap:6px;padding-inline:10px}nav .logo{width:84px!important;height:38px!important}nav .btn{padding:0 10px}}
 /* hero */
 .hero{background:radial-gradient(900px 520px at 80% 20%,#3d63d1,transparent 62%),var(--k);color:#FEFEFE}
 .hero .wrap{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);gap:48px;align-items:center}
@@ -83,7 +83,7 @@ nav .btn{min-height:44px;white-space:nowrap;padding:0 18px}
 .msg:nth-child(2){animation-delay:.5s}.msg:nth-child(3){animation-delay:1s}
 .prod{height:210px;border-radius:10px;margin-bottom:8px;background:#fff;overflow:hidden}.prod img{width:100%;height:100%;object-fit:cover;display:block}
 .msg .pr{color:var(--n);font-weight:800}.msg s{opacity:.6}
-.pay{display:block;margin-top:8px;text-align:center;background:var(--n);color:var(--k);border-radius:8px;padding:8px;font-weight:800;text-decoration:none}
+.pay{display:block;margin-top:8px;text-align:center;background:var(--n);color:var(--k);border-radius:8px;padding:13px 8px;font-weight:800;text-decoration:none}
 .msg .t{display:block;text-align:right;font-size:11px;color:#8fa79c}
 .frame{position:relative;overflow:hidden;background:#1E3A8A;border-radius:10px;padding:10px;margin-bottom:10px;color:#fff}
 .frame::after{content:"";position:absolute;width:230px;height:230px;border:1.5px solid #FFAD0070;border-radius:50%;right:-140px;top:-70px;pointer-events:none}
@@ -116,7 +116,7 @@ nav .btn{min-height:44px;white-space:nowrap;padding:0 18px}
 @media(prefers-reduced-motion:reduce){.msg{animation:none}html{scroll-behavior:auto}}
 @media(max-width:900px){.hero .wrap{grid-template-columns:1fr}.hero .pic{order:2}}
 /* grids */
-.grid{display:grid;gap:18px;grid-template-columns:repeat(auto-fill,minmax(250px,1fr))}
+.grid{display:grid;gap:18px;grid-template-columns:repeat(auto-fill,minmax(min(250px,100%),1fr))}
 .card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:24px}
 .card p{margin-top:8px;color:var(--mut);font-size:15px}
 .ic{width:44px;height:44px;border-radius:12px;background:#1E3A8A1f;color:var(--gt);display:grid;place-items:center;margin-bottom:14px}
@@ -150,7 +150,7 @@ input,select{width:100%;min-height:48px;padding:10px 14px;border-radius:12px;bor
 .tog{display:inline-flex;background:var(--card);border:1px solid var(--line);border-radius:99px;padding:4px;margin-bottom:28px}
 .tog button{min-height:42px;padding:0 18px;border-radius:99px;border:0;background:none;color:var(--ink);font:700 15px Manrope;cursor:pointer}
 .tog button[aria-pressed=true]{background:var(--g);color:#fff}
-.plans{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));align-items:stretch}
+.plans{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));align-items:stretch}
 .plan{display:flex;flex-direction:column;background:var(--card);border:1px solid var(--line);border-radius:20px;padding:24px}
 .plan.hot{border:2px solid var(--g);box-shadow:0 20px 40px #1E3A8A26}
 .plan .pz{font:800 34px Poppins,sans-serif;margin:12px 0 2px;white-space:nowrap}.plan .pz small{font:500 15px Manrope;color:var(--mut)}
@@ -158,7 +158,7 @@ input,select{width:100%;min-height:48px;padding:10px 14px;border-radius:12px;bor
 .plan ul{padding:0;margin:0 0 20px;list-style:none;flex:1;font-size:14.5px}.plan li{padding:6px 0;border-bottom:1px dashed var(--line)}
 .plan li.nw{color:var(--gt);font-weight:700}
 .plan .btn{width:100%}
-.ess{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin-top:28px}
+.ess{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:14px;margin-top:28px}
 /* faq */
 details{border-bottom:1px solid var(--line);padding:4px 0}
 summary{cursor:pointer;font-weight:700;font-size:17px;padding:14px 0;list-style:none;display:flex;justify-content:space-between;gap:16px}
@@ -171,7 +171,12 @@ details p{padding:0 0 16px;color:var(--mut)}
 .ok{display:none;margin-top:14px;padding:12px;border-radius:12px;background:#1E3A8A1f;color:var(--gt);font-weight:700}
 footer{background:#1E3A8A;border-top:1px solid #ffffff26;color:#c7d3f0;font-size:14px}
 footer .wrap{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:28px}
-footer b{color:#fff;display:block;margin-bottom:8px}footer a{display:block;text-decoration:none;padding:3px 0}footer a:hover{color:var(--n)}
+footer b{color:#fff;display:block;margin-bottom:8px}footer a{display:block;text-decoration:none;padding:10px 0;overflow-wrap:anywhere}
+footer .wrap{grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr))}
+#md-checkout-modal a{overflow-wrap:anywhere}
+#md-checkout-modal img{max-width:100%;height:auto}
+img{max-width:100%}
+@media(max-width:560px){.row2{grid-template-columns:1fr}.stats{gap:10px}.stats b{font-size:20px}.sign form{padding:22px 18px}.cta .btn{flex:1 1 150px}.hero .lead{font-size:17px}}footer a:hover{color:var(--n)}
 .copy{border-top:1px solid #ffffff1a;margin-top:28px;padding-top:18px}
 .wa{position:fixed;right:18px;bottom:18px;z-index:30;width:58px;height:58px;border-radius:50%;background:#25d366;display:grid;place-items:center;box-shadow:0 10px 24px #0005}
 .wa svg{width:30px;height:30px;fill:#fff}
