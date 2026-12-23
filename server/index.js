@@ -4029,6 +4029,68 @@ async function handle(req, res) {
     } catch (e) { return serverError(res, e); }
   }
 
+  // --- Status do Pix exibido na tela (polling de confirmação) ---
+  // O modal do Pix consulta aqui a cada ~3s enquanto está aberto; a
+  // liberação continua sendo só pelo webhook, isto apenas reflete o
+  // estado já gravado. Escopo sempre no tenant da sessão: correlation_id
+  // de outra conta responde 404, igual a inexistente.
+  if (p === '/api/checkout/pix-status' && method === 'GET') {
+    if (!requireDb(res)) return;
+    try {
+      const correlationId = String(url.searchParams.get('correlation_id') || '');
+      if (!/^[A-Za-z0-9-]{8,120}$/.test(correlationId)) {
+        return send(res, 400, { error: 'Referência do pagamento inválida' });
+      }
+      const tid = req.session.tenantId;
+      const stateOf = (status) => status === 'paid' || status === 'active' ? 'confirmed'
+        : ['expired', 'cancelled', 'rejected', 'failed'].includes(status) ? status
+        : 'pending';
+      await ensurePaymentsSchema();
+      const pay = await query(
+        `SELECT plan, billing_period, amount_cents, status, paid_at FROM payments
+          WHERE tenant_id=$1 AND provider='openpix' AND external_id=$2 LIMIT 1`,
+        [tid, correlationId]);
+      if (pay.rows.length) {
+        const r = pay.rows[0];
+        return send(res, 200, {
+          kind: 'plan', state: stateOf(r.status), status: r.status,
+          plan: r.plan, plan_name: (PLANS[r.plan] || {}).name || r.plan,
+          billing_period: r.billing_period, amount_cents: r.amount_cents,
+          paid_at: r.paid_at,
+        });
+      }
+      await ensureSubscriptionsSchema();
+      const sub = await query(
+        `SELECT plan, billing_period, amount_cents, status, authorized_at, next_charge_at
+           FROM subscriptions
+          WHERE tenant_id=$1 AND provider='openpix' AND correlation_id=$2 LIMIT 1`,
+        [tid, correlationId]);
+      if (sub.rows.length) {
+        const r = sub.rows[0];
+        return send(res, 200, {
+          kind: 'recurring', state: stateOf(r.status), status: r.status,
+          plan: r.plan, plan_name: (PLANS[r.plan] || {}).name || r.plan,
+          billing_period: r.billing_period, amount_cents: r.amount_cents,
+          paid_at: r.authorized_at, next_charge_at: r.next_charge_at,
+        });
+      }
+      await ensureProductSchema();
+      const cred = await query(
+        `SELECT pack, credits, amount_cents, status, paid_at FROM ai_credit_purchases
+          WHERE tenant_id=$1 AND provider='openpix' AND external_id=$2 LIMIT 1`,
+        [tid, correlationId]);
+      if (cred.rows.length) {
+        const r = cred.rows[0];
+        return send(res, 200, {
+          kind: 'credits', state: stateOf(r.status), status: r.status,
+          pack: r.pack, credits: r.credits, amount_cents: r.amount_cents,
+          paid_at: r.paid_at,
+        });
+      }
+      return send(res, 404, { error: 'Pagamento não encontrado' });
+    } catch (e) { return serverError(res, e); }
+  }
+
   // --- Pix recorrente (Pix Automático OpenPix/Woovi) ---
   // Mantém o Pix avulso acima. Jornada 3 (PAYMENT_ON_APPROVAL): o cliente
   // paga a primeira parcela e autoriza a recorrência no mesmo QR/link.
@@ -4296,7 +4358,7 @@ async function handle(req, res) {
         br_code: charge.brCode || null,
         qr_code_image: await qrFromBrCode(charge.brCode) || await qrImageDataUri(charge.qrCodeImage),
         payment_link_url: charge.paymentLinkUrl || null,
-        note: 'Os créditos entram no saldo automaticamente quando o Pix é confirmado pelo webhook (validade de 90 dias).',
+        note: 'Os créditos entram no saldo automaticamente quando o Pix é confirmado (validade de 90 dias).',
       });
     } catch (e) { return serverError(res, e); }
   }

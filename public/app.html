@@ -1640,8 +1640,40 @@ document.addEventListener('click',async(ev)=>{
     $('credits-result').innerHTML=(d.qr_code_image?'<img alt="QR Code Pix" style="max-width:240px;width:100%" src="'+esc(d.qr_code_image)+'">':'')
       +(d.payment_link_url?'<p><a href="'+esc(d.payment_link_url)+'" target="_blank" rel="noopener">Abrir o link pra pagar</a></p>':'')
       +(d.br_code?'<p class="mut" style="word-break:break-all">'+esc(d.br_code)+'</p>':'')
-      +'<p class="mut">'+esc(d.note||'Os créditos são liberados após a confirmação do pagamento.')+'</p>';
-    const iv=setInterval(loadCredits,10000);setTimeout(()=>clearInterval(iv),10*60*1000);
+      +'<p class="mut">'+esc(d.note||'Os créditos são liberados após a confirmação do pagamento.')+'</p>'
+      +'<p id="credits-pix-status" role="status" aria-live="polite" style="color:#00876f;font-weight:700">'+esc(tt('pixAwaiting','Aguardando o pagamento… esta tela confirma sozinha quando o Pix cair.'))+'</p>';
+    // Confirmação na tela: consulta o status a cada 3s (teto de 15 min) e
+    // troca o QR pelo sucesso quando o Pix cai, sem exigir refresh.
+    if(window.__creditsPixPoll)clearInterval(window.__creditsPixPoll);
+    if(d.correlation_id){
+      const startedAt=Date.now();
+      const tick=async()=>{
+        if(Date.now()-startedAt>15*60*1000){
+          clearInterval(window.__creditsPixPoll);window.__creditsPixPoll=null;
+          const el=$('credits-pix-status');
+          if(el)el.textContent=tt('pixStillWaiting','Ainda não vimos a confirmação. Se você já pagou, aguarde alguns minutos e atualize a página — a liberação é automática.');
+          return;
+        }
+        try{
+          const st=await api('/api/checkout/pix-status?correlation_id='+encodeURIComponent(d.correlation_id));
+          if(st.state==='confirmed'){
+            clearInterval(window.__creditsPixPoll);window.__creditsPixPoll=null;
+            $('credits-result').innerHTML='<p style="color:#00876f;font-weight:800;font-size:18px">✓ '
+              +esc(tt('pixConfirmed','Pagamento confirmado!'))+'</p><p class="mut">'
+              +esc(tt('pixConfirmedCredits','{credits} créditos entraram no seu saldo.',{credits:st.credits||d.credits||''}))+'</p>';
+            loadCredits();
+          }else if(st.state==='expired'||st.state==='cancelled'||st.state==='rejected'||st.state==='failed'){
+            clearInterval(window.__creditsPixPoll);window.__creditsPixPoll=null;
+            const el=$('credits-pix-status');
+            if(el)el.textContent=tt(st.state==='expired'||st.state==='cancelled'?'pixExpired':'pixRejected',
+              st.state==='expired'||st.state==='cancelled'
+                ?'Este Pix expirou sem pagamento. Gere um novo para continuar.'
+                :'O pagamento foi recusado. Gere um novo Pix para tentar de novo.');
+          }
+        }catch(e){/* erro transitório: próximo ciclo tenta de novo */}
+      };
+      window.__creditsPixPoll=setInterval(tick,3000);tick();
+    }
   }catch(e){msg('credits-msg',e.message,false);}
   btn.disabled=false;
 });

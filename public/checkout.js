@@ -31,9 +31,66 @@
     document.body.appendChild(back);
     return back;
   }
+  var pixPollTimer = null;
+  function stopPixPolling() {
+    if (pixPollTimer) { clearInterval(pixPollTimer); pixPollTimer = null; }
+  }
   function closeModal() {
+    stopPixPolling();
     var m = document.getElementById('md-checkout-modal');
     if (m) m.remove();
+  }
+  // Confirmação na própria tela do Pix: enquanto o modal está aberto,
+  // consulta o status a cada 3s (teto de 15 min) e troca o conteúdo para
+  // sucesso/expirado/recusado sem exigir refresh. Fechar o modal para o
+  // polling; a liberação em si continua sendo só pela confirmação no
+  // servidor — aqui é só o reflexo visual.
+  function showPixResult(state, detailHtml) {
+    stopPixPolling();
+    var ok = state === 'confirmed';
+    var icon = ok
+      ? '<div aria-hidden="true" style="width:64px;height:64px;margin:0 auto 14px;border-radius:50%;background:#00b894;color:#fff;font:800 34px/64px Manrope,sans-serif;text-align:center">✓</div>'
+      : '<div aria-hidden="true" style="width:64px;height:64px;margin:0 auto 14px;border-radius:50%;background:#f3f5fc;color:#1E3A8A;font:800 34px/64px Manrope,sans-serif;text-align:center">!</div>';
+    modal(icon +
+      '<h3 style="margin:0 0 10px;text-align:center;font-family:Poppins,Manrope,sans-serif;color:#1E3A8A">' +
+      esc(ok ? i18n().t('pixConfirmed') : i18n().t(state === 'expired' ? 'pixExpired' : 'pixRejected')) + '</h3>' +
+      (detailHtml ? '<p style="margin:0 0 18px;text-align:center;color:#4a5470;font-size:15px">' + detailHtml + '</p>' : '') +
+      '<button type="button" id="md-ck-continue" style="width:100%;min-height:48px;border:0;border-radius:12px;background:#FFAD00;font:800 15px Manrope,sans-serif;cursor:pointer">' + esc(i18n().t('pixContinue')) + '</button>');
+    document.getElementById('md-ck-continue').addEventListener('click', function () {
+      closeModal();
+      // Recarrega só depois do clique, para o painel já mostrar o plano novo.
+      location.reload();
+    });
+  }
+  function startPixPolling(correlationId, provider) {
+    if (!correlationId) return;
+    stopPixPolling();
+    var startedAt = Date.now();
+    var maxMs = 15 * 60 * 1000;
+    var tick = async function () {
+      if (!document.getElementById('md-checkout-modal')) { stopPixPolling(); return; }
+      if (Date.now() - startedAt > maxMs) {
+        stopPixPolling();
+        var el = document.getElementById('md-pix-status');
+        if (el) el.textContent = i18n().t('pixStillWaiting');
+        return;
+      }
+      try {
+        var r = await fetch('/api/checkout/pix-status?correlation_id=' + encodeURIComponent(correlationId));
+        if (!r.ok) return; // erro transitório: tenta de novo no próximo ciclo
+        var d = await r.json().catch(function () { return {}; });
+        if (d.state === 'confirmed') {
+          var key = d.kind === 'recurring' || provider === 'openpix-recurring' ? 'pixConfirmedRecurring' : 'pixConfirmedPlan';
+          showPixResult('confirmed', esc(i18n().t(key, { plan: d.plan_name || d.plan || '' })));
+        } else if (d.state === 'expired' || d.state === 'cancelled') {
+          showPixResult('expired', '');
+        } else if (d.state === 'rejected' || d.state === 'failed') {
+          showPixResult('rejected', '');
+        }
+      } catch (e) { /* sem rede agora: próximo ciclo tenta de novo */ }
+    };
+    pixPollTimer = setInterval(tick, 3000);
+    tick();
   }
   function showError(text) {
     modal('<h3 style="margin:0 0 10px;font-family:Poppins,Manrope,sans-serif;color:#1E3A8A">' + esc(i18n().t('subscription')) + '</h3>' +
@@ -71,12 +128,14 @@
         (d.br_code ? '<textarea readonly id="md-pix-code" style="width:100%;min-height:74px;border:1px solid #c9d3ee;border-radius:10px;padding:10px;font-size:12px">' + esc(d.br_code) + '</textarea>' +
           '<button type="button" id="md-pix-copy" style="width:100%;min-height:46px;margin-top:10px;border:0;border-radius:12px;background:#FFAD00;font:800 15px Manrope,sans-serif;cursor:pointer">' + esc(i18n().t('pixCopy')) + '</button>' : '') +
         '<p style="margin:14px 0 0;color:#4a5470;font-size:14px">' + esc(i18n().t(provider === 'openpix-recurring' ? 'recurringWaiting' : 'pixWaiting')) + '</p>' +
+        '<p id="md-pix-status" role="status" aria-live="polite" style="margin:10px 0 0;text-align:center;color:#00876f;font:700 14px Manrope,sans-serif">' + esc(i18n().t('pixAwaiting')) + '</p>' +
         '<button type="button" id="md-ck-close" style="width:100%;min-height:44px;margin-top:14px;border:1px solid #c9d3ee;border-radius:12px;background:#fff;font:700 15px Manrope,sans-serif;cursor:pointer">' + esc(i18n().t('close')) + '</button>');
       var copyBtn = document.getElementById('md-pix-copy');
       if (copyBtn) copyBtn.addEventListener('click', async function () {
         try { await navigator.clipboard.writeText(d.br_code); copyBtn.textContent = i18n().t('pixCopied'); } catch (e) {}
       });
       document.getElementById('md-ck-close').addEventListener('click', closeModal);
+      startPixPolling(d.correlation_id, provider);
     } catch (err) {
       showError(err && err.message ? err.message : String(err));
     }
