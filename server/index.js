@@ -474,13 +474,18 @@ async function ensurePaymentsSchema() {
     billing_period TEXT NOT NULL DEFAULT 'monthly' CHECK (billing_period IN ('monthly','annual')),
     currency TEXT NOT NULL,
     amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0),
-    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','paid','failed','cancelled','refunded')),
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','paid','failed','cancelled','refunded','expired')),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     paid_at TIMESTAMPTZ,
     UNIQUE (provider, external_id)
   );
-  CREATE INDEX IF NOT EXISTS idx_payments_tenant ON payments(tenant_id, created_at DESC);`);
+  CREATE INDEX IF NOT EXISTS idx_payments_tenant ON payments(tenant_id, created_at DESC);
+  -- Bancos criados antes do status 'expired' (webhook CHARGE_EXPIRED do Pix
+  -- avulso de plano): troca o CHECK antigo pelo novo, idempotente.
+  ALTER TABLE payments DROP CONSTRAINT IF EXISTS payments_status_check;
+  ALTER TABLE payments ADD CONSTRAINT payments_status_check
+    CHECK (status IN ('pending','paid','failed','cancelled','refunded','expired'));`);
   paymentsSchemaReady = true;
   return true;
 }
@@ -1910,7 +1915,8 @@ async function ensureSubaccount(tenantId, tenantName) {
     throw err;
   }
   if (account.status === 'active') return account;
-  const name = account.subaccount_name || tenantName || ('Loja ' + tenantId);
+  // Nome vai para a Woovi: só ASCII (acento/emoji/travessão são rejeitados).
+  const name = asciiText(account.subaccount_name || tenantName, 80, 'Loja ' + tenantId);
   try {
     const data = await wooviRequest('POST', '/api/v1/subaccount', { name, pixKey: account.pix_key });
     const sub = (data && (data.subaccount || data.subAccount)) || data || {};
@@ -1979,7 +1985,7 @@ async function ensureAffiliateSubaccount(affiliateId, tenantId, affiliateName) {
     throw err;
   }
   if (account.status === 'active') return account;
-  const name = account.subaccount_name || affiliateName || ('Afiliado ' + affiliateId);
+  const name = asciiText(account.subaccount_name || affiliateName, 80, 'Afiliado ' + affiliateId);
   try {
     const data = await wooviRequest('POST', '/api/v1/subaccount', { name, pixKey: account.pix_key });
     const sub = (data && (data.subaccount || data.subAccount)) || data || {};
@@ -2072,10 +2078,15 @@ async function affiliateReceiving(affiliateId, tenantId) {
       : 'Cadastre sua chave Pix para sua comissão cair direto no seu saldo e poder sacar. Sem chave ativa, a comissão segue registrada para acerto com a loja.',
   };
 }
-function asciiComment(text) {
+// A Woovi rejeita caractere não-ASCII em name/comment ("Emoji não é
+// permitido no comentário" — travessão e acento incluídos). Todo texto
+// livre enviado para ela passa por aqui: remove acento, descarta o resto.
+function asciiText(text, max, fallback) {
   return String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^\x20-\x7e]/g, '').replace(/\s+/g, ' ').trim().slice(0, 60) || 'Produto';
+    .replace(/[^\x20-\x7e]/g, '').replace(/\s+/g, ' ').trim().slice(0, max || 60)
+    || fallback || 'Produto';
 }
+function asciiComment(text) { return asciiText(text, 60, 'Produto'); }
 // Cobrança Pix do produto na conta da Multi, com split para a subconta do
 // lojista. O restante (taxa da plataforma) fica na conta principal.
 async function createProductPaymentLink({ tenantId, tenantName, plan, ad, product, groupNumber }) {
@@ -2152,6 +2163,10 @@ async function createProductPaymentLink({ tenantId, tenantName, plan, ad, produc
       correlationID,
       value: amount,
       comment: asciiComment((ad ? ad.title : product.name) + ' - ' + (tenantName || 'loja')),
+      // Link divulgado em grupo de WhatsApp: 7 dias para o cliente ver a
+      // postagem e pagar. Depois disso a cobrança expira (webhook
+      // CHARGE_EXPIRED marca 'expired') e um novo link pode ser gerado.
+      expiresIn: 604800,
       splits,
     });
   } catch (e) {
@@ -2446,6 +2461,7 @@ async function createAffiliateEntryCharge(affiliate, tenantName, plan) {
       correlationID,
       value: fee.amount_cents,
       comment: asciiComment('Taxa de entrada afiliado - ' + (tenantName || 'loja')),
+      expiresIn: 3600,
       splits: [{ pixKey: account.pix_key, value: sellerCents, splitType: 'SPLIT_SUB_ACCOUNT' }],
     });
   } catch (e) {
@@ -3556,6 +3572,14 @@ async function handle(req, res) {
       if (!requireDb(res)) return;
       const event = JSON.parse(raw.toString('utf8'));
       const eventName = String(event.event || '');
+      // Log enxuto de depuração: só evento + correlationID (sem payload,
+      // sem segredo). Webhook que chega e não casa com nada aparece aqui
+      // e no log de "sem registro correspondente" no fim do handler.
+      const whCharge = event.charge || (event.pix && event.pix.charge) || {};
+      const whCorrelation = String(whCharge.correlationID
+        || (event.subscription && event.subscription.correlationID)
+        || event.correlationID || '-').replace(/[^\x20-\x7e]/g, '').slice(0, 120);
+      console.log('[openpix] webhook recebido:', eventName || '(sem evento)', 'correlationID=' + whCorrelation);
       // Pix Automático (recorrente). Nomes oficiais atuais da Woovi:
       // PIX_AUTOMATIC_APPROVED / _REJECTED / _COBR_COMPLETED / _COBR_REJECTED.
       // Aliases OPENPIX:SUBSCRIPTION_* aceitos defensivamente (documentação
@@ -3756,6 +3780,19 @@ async function handle(req, res) {
         }
       }
       // Pix avulso de assinatura (cobrança única), como já existia.
+      // Expirada sem pagar: marca 'expired' (só sai de 'pending' — nunca
+      // rebaixa pagamento já confirmado).
+      const expired = eventName === 'OPENPIX:CHARGE_EXPIRED' || charge.status === 'EXPIRED';
+      if (expired && charge.correlationID) {
+        await ensurePaymentsSchema();
+        const upd = await query(
+          "UPDATE payments SET status='expired', updated_at=now() WHERE provider='openpix' AND external_id=$1 AND status='pending'",
+          [String(charge.correlationID)]);
+        if (!upd.rowCount) {
+          console.log('[openpix] webhook sem registro correspondente:', eventName, 'correlationID=' + whCorrelation);
+        }
+        return send(res, 200, { received: true });
+      }
       const completed = eventName === 'OPENPIX:CHARGE_COMPLETED' || charge.status === 'COMPLETED';
       if (completed && charge.correlationID) {
         await ensurePaymentsSchema();
@@ -3769,7 +3806,11 @@ async function handle(req, res) {
             tenantId: row.tenant_id, plan: row.plan, period: row.billing_period,
             currency: row.currency, amountCents: Number(charge.value || row.amount_cents),
           });
+        } else {
+          console.log('[openpix] webhook sem registro correspondente:', eventName, 'correlationID=' + whCorrelation);
         }
+      } else if (eventName) {
+        console.log('[openpix] webhook sem registro correspondente:', eventName, 'correlationID=' + whCorrelation);
       }
       return send(res, 200, { received: true });
     } catch (e) { return serverError(res, e); }
@@ -4028,11 +4069,11 @@ async function handle(req, res) {
         method: 'POST',
         headers: { Authorization: OPENPIX_APP_ID, 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          name: 'Multi Divulgadora — ' + PLANS[plan].name,
+          name: asciiText('Multi Divulgadora - ' + PLANS[plan].name, 80, 'Multi Divulgadora'),
           value: amount,
           customer: checked.customer,
           correlationID,
-          comment: ('Plano ' + PLANS[plan].name + ' ' + (period === 'annual' ? 'anual' : 'mensal')).slice(0, 29),
+          comment: asciiText('Plano ' + PLANS[plan].name + ' ' + (period === 'annual' ? 'anual' : 'mensal'), 29, 'Plano'),
           frequency: period === 'annual' ? 'ANNUALLY' : 'MONTHLY',
           type: 'PIX_RECURRING',
           pixRecurringOptions: { journey: 'PAYMENT_ON_APPROVAL', retryPolicy: 'THREE_RETRIES_7_DAYS' },

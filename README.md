@@ -261,7 +261,9 @@ MIT
   `PIX_AUTOMATIC_COBR_COMPLETED` registra o pagamento do ciclo (idempotente)
   e renova — se chegar antes da aprovação, registra sem ativar (a ativação
   vem do APPROVED, recomendação da Woovi); `PIX_AUTOMATIC_COBR_REJECTED`
-  marca `past_due`. Aliases `OPENPIX:SUBSCRIPTION_*` também são aceitos.
+  marca `past_due`; `PIX_AUTOMATIC_CANCELLED` marca cancelada (cancelamento
+  feito no banco do pagador). Aliases `OPENPIX:SUBSCRIPTION_*` também são
+  aceitos no código (não cadastrar os dois nomes no painel).
 - Cancelamento: `POST /api/subscriptions/openpix/cancel` (dono + CSRF) chama
   `PUT /api/v1/subscriptions/{globalID}/cancel` na Woovi e só marca
   cancelada localmente se a Woovi confirmar. `GET /api/subscriptions/openpix`
@@ -274,9 +276,28 @@ MIT
   (que mostra só "confirmação pendente"):
   - `POST /api/webhooks/stripe` — assinatura HMAC verificada com
     `STRIPE_WEBHOOK_SECRET` e tolerância de 5 min.
-  - `POST /api/webhooks/openpix` — RSA-SHA256 (`x-webhook-signature`) com
-    `OPENPIX_WEBHOOK_PUBLIC_KEY` (esquema recomendado da Woovi) ou, legado,
-    HMAC-SHA1 (`x-openpix-signature`) com `OPENPIX_WEBHOOK_SECRET`.
+  - `POST /api/webhooks/openpix` — RSA-SHA256 (`x-webhook-signature`)
+    verificada com as chaves públicas que o servidor busca sozinho no
+    endpoint aberto da Woovi (`GET /api/v1/webhook/public-keys`, cache de
+    1h; **não precisa copiar chave pública para o `.env`** —
+    `OPENPIX_WEBHOOK_PUBLIC_KEY` é só uma chave extra opcional, e o
+    HMAC-SHA1 legado com `OPENPIX_WEBHOOK_SECRET` só entra se não houver
+    header RSA). Atenção: as chaves vêm da base configurada em
+    `OPENPIX_API_BASE` — base de produção com webhook de sandbox (ou o
+    contrário) faz a verificação responder 400. O handler loga uma linha
+    enxuta por webhook (evento + correlationID) para depuração.
+  - Eventos tratados em `POST /api/webhooks/openpix` (cadastrar **todos**,
+    um webhook por evento, mesma URL, vinculados ao aplicativo):
+    `OPENPIX:CHARGE_COMPLETED` (Pix avulso de plano, produto com split,
+    taxa de entrada, pacote de créditos — desambiguado pelo
+    correlationID), `OPENPIX:CHARGE_EXPIRED` (marca `expired` em plano,
+    produto, taxa de entrada e créditos), `PIX_AUTOMATIC_APPROVED`,
+    `PIX_AUTOMATIC_REJECTED`, `PIX_AUTOMATIC_COBR_COMPLETED`,
+    `PIX_AUTOMATIC_COBR_REJECTED`, `PIX_AUTOMATIC_CANCELLED`
+    (cancelamento no banco do pagador) e `OPENPIX:MOVEMENT_CONFIRMED` /
+    `OPENPIX:MOVEMENT_FAILED` (saque de subconta). Aliases
+    `OPENPIX:SUBSCRIPTION_*` são aceitos no código, mas **não** cadastrar
+    os dois nomes — só os oficiais acima.
 - Tabela `payments` (init.sql + `db/migrate-payments.sql` + garantia em
   runtime), idempotente por `(provider, external_id)`.
 - Troca de plano (`POST /api/tenant/plan`): **com checkout configurado, plano
@@ -295,19 +316,40 @@ MIT
    com os eventos `checkout.session.completed` e
    `checkout.session.async_payment_succeeded`; copiar o segredo do webhook
    (`whsec_...`).
-2. **OpenPix/Woovi** (https://app.woovi.com): criar a conta, pegar o AppID em
-   API/Plugins, cadastrar o webhook
-   `https://multidivulgadora.com.br/api/webhooks/openpix` com o evento
-   `OPENPIX:CHARGE_COMPLETED` e copiar a chave pública de verificação.
-3. No `.env` da VPS (nunca no Git): `STRIPE_SECRET_KEY`,
-   `STRIPE_WEBHOOK_SECRET`, `OPENPIX_APP_ID`, `OPENPIX_WEBHOOK_PUBLIC_KEY`
-   (e/ou `OPENPIX_WEBHOOK_SECRET`). Reiniciar o app.
+2. **OpenPix/Woovi**: no sandbox (https://app.woovi-sandbox.com) ou em
+   produção (https://app.woovi.com), criar o aplicativo de API em
+   API/Plugins com os escopos que o código usa — cobrança (criar),
+   Pix Automático/assinatura (criar e cancelar) e **subconta (criar,
+   consultar saldo, debitar taxa e sacar)**; sem escopo de subconta/saque,
+   split e saque falham. Pegar o AppID e cadastrar **um webhook por
+   evento**, todos ativos, vinculados ao aplicativo e apontando para
+   `https://multidivulgadora.com.br/api/webhooks/openpix`:
+   `OPENPIX:CHARGE_COMPLETED`, `OPENPIX:CHARGE_EXPIRED`,
+   `PIX_AUTOMATIC_APPROVED`, `PIX_AUTOMATIC_REJECTED`,
+   `PIX_AUTOMATIC_COBR_COMPLETED`, `PIX_AUTOMATIC_COBR_REJECTED`,
+   `PIX_AUTOMATIC_CANCELLED` (se o painel oferecer),
+   `OPENPIX:MOVEMENT_CONFIRMED` e `OPENPIX:MOVEMENT_FAILED` (se oferecer).
+   A Woovi só cria o webhook depois de um teste assinado responder 200 —
+   crie o primeiro e confira o 200 antes dos demais. **Não precisa copiar
+   chave pública**: o servidor busca as chaves de verificação sozinho.
+   Split/subconta também precisa estar habilitado na conta (em produção,
+   Contas > Subcontas após a aprovação do cadastro).
+3. No `.env` da VPS (nunca no Git, nunca no chat): `STRIPE_SECRET_KEY`,
+   `STRIPE_WEBHOOK_SECRET` e `OPENPIX_APP_ID`. No **sandbox**, adicionar
+   também `OPENPIX_API_BASE=https://api.woovi-sandbox.com`; em **produção**,
+   remover essa linha (padrão é `https://api.woovi.com`) e trocar o AppID
+   pelo de produção — AppID e base sempre do mesmo ambiente. Reiniciar o
+   app (deploy).
 4. Aprovar (ou ajustar) os preços USD provisórios acima.
-5. Primeiro teste real: com chaves de teste do Stripe, assinar um plano logado
-   e conferir a linha `paid` em `payments` e o plano do tenant; no Pix, uma
-   cobrança de valor baixo e conferir o webhook liberando o plano; no Pix
-   recorrente, autorizar com uma conta real, conferir `subscriptions` ativa,
-   o ciclo em `payments` e testar o cancelamento.
+5. Primeiro teste: no **sandbox da Woovi** (conta de teste dedicada, não a
+   master), assinar um plano via Pix avulso, simular o pagamento da
+   cobrança no painel sandbox e conferir o plano liberado só pelo webhook
+   (linha `paid` em `payments`); repetir para pacote de créditos, subconta
+   + link de produto com split, taxa de entrada, saque e expiração de
+   cobrança; no Pix recorrente, criar a assinatura, autorizar se o sandbox
+   permitir e testar o cancelamento. Com chaves de teste do Stripe,
+   assinar um plano logado e conferir a linha `paid` e o plano do tenant.
+   Só depois repetir o Pix avulso em produção com valor baixo.
 6. Quando o domínio dos EUA for apontado: DNS de multipromoter.com (+ www)
    para a VPS, certificado HTTPS e, se quiser, `PUBLIC_BASE_URL` por domínio.
 
@@ -434,7 +476,10 @@ lojista:
    produto, registra a venda em `product_sales` (idempotente) e, se a
    cobrança tiver `group_number`, credita a comissão do afiliado em
    `affiliate_sales` (base = `commission_base_cents` do anúncio, senão o
-   valor bruto). Cobrança expirada marca `expired`.
+   valor bruto). A cobrança do produto expira em **7 dias**
+   (`expiresIn: 604800` — tempo de o cliente ver a postagem no grupo e
+   pagar; depois disso gerar um novo link) e a da taxa de entrada em 1h;
+   cobrança expirada marca `expired` pelo webhook `CHARGE_EXPIRED`.
 4. **Saldo e saque**: a tela mostra saldo da subconta (consultado na Woovi;
    se indisponível, estimativa local rotulada), taxa aplicada e vendas. O
    saque pede confirmação mostrando valor, **taxa de saque** (padrão
