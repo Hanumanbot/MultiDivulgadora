@@ -3027,6 +3027,22 @@ async function handle(req, res) {
   const url = new URL(req.url, 'http://localhost');
   const p = url.pathname;
   const method = req.method;
+
+  // --- Subdomínio de convite (decisão do Rodrigo, 24/12/2026) ---
+  // A página de recrutamento de revendedora/afiliada vive SOMENTE em
+  // convite.multidivulgadora.com.br: o arquivo fica em server/convite.html
+  // (fora de public/, então não existe no domínio principal) e só é
+  // servido neste host. Qualquer caminho abre a página, para o link da
+  // loja poder ser convite.../?loja=Nome&wa=numero ou convite.../nomedaloja.
+  const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').toLowerCase().split(':')[0];
+  if (reqHost === 'convite.multidivulgadora.com.br' && p !== '/favicon.ico' && p !== '/api/health') {
+    if (method !== 'GET') return send(res, 404, { error: 'Não encontrado' });
+    try {
+      const html = fs.readFileSync(path.join(__dirname, 'convite.html'));
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=300' });
+      return res.end(html);
+    } catch (e) { return serverError(res, e); }
+  }
   const ip = clientIp(req);
   if (p.startsWith('/auth/') && rateLimited(req, res, 'auth:' + ip, 10, 60 * 1000)) return;
   if (p === '/api/leads' && method === 'POST' && rateLimited(req, res, 'leads:' + ip, 10, 60 * 1000)) return;
