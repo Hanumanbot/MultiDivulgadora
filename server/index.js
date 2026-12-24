@@ -2002,6 +2002,73 @@ async function affiliateWithdrawalFeeCents(affiliateAccount, tenantId) {
   const tenantAccount = await paymentAccount(tenantId).catch(() => null);
   return withdrawalFeeFor(tenantAccount);
 }
+// Regra de saque do afiliado (decisão do Rodrigo, 24/12/2026): no máximo
+// 2 saques por mês calendário, somente para o afiliado — o saque do
+// lojista continua sem esse limite. Conta saque solicitado, com taxa
+// debitada aguardando nova tentativa e enviado; saque que falhou sem
+// sair dinheiro não consome vaga, e a nova tentativa de um saque já
+// contado não consome outra. O mês é o de America/Sao_Paulo e a regra
+// vale por afiliado em cada loja (saldo de cada loja é separado).
+const AFFILIATE_WITHDRAWALS_PER_MONTH = 2;
+async function affiliateWithdrawalLimit(affiliateId, tenantId, client) {
+  const run = client ? client.query.bind(client) : query;
+  const r = await run(
+    `SELECT count(*)::int AS used,
+            ((date_trunc('month', now() AT TIME ZONE 'America/Sao_Paulo')
+              + interval '1 month')::date)::text AS next_available_at
+       FROM affiliate_withdrawals
+      WHERE affiliate_id=$1 AND tenant_id=$2
+        AND status IN ('requested','fee_debited','sent')
+        AND date_trunc('month', created_at AT TIME ZONE 'America/Sao_Paulo')
+          = date_trunc('month', now() AT TIME ZONE 'America/Sao_Paulo')`,
+    [affiliateId, tenantId]);
+  const used = Number(r.rows[0].used || 0);
+  const next = r.rows[0].next_available_at;
+  return {
+    limit: AFFILIATE_WITHDRAWALS_PER_MONTH,
+    used,
+    remaining: Math.max(0, AFFILIATE_WITHDRAWALS_PER_MONTH - used),
+    next_available_at: next instanceof Date
+      ? next.toISOString().slice(0, 10) : String(next).slice(0, 10),
+  };
+}
+function affiliateWithdrawalLimitMessage(limit) {
+  const next = String(limit.next_available_at || '').split('-');
+  const when = next.length === 3 ? next[2] + '/' + next[1] + '/' + next[0] : 'no próximo mês';
+  return 'Você já atingiu o limite de saques deste mês. '
+    + 'O próximo saque fica liberado em ' + when + '.';
+}
+// Insere o saque já dentro da regra mensal: trava por afiliado/loja,
+// reconta e insere na mesma transação, para dois pedidos simultâneos
+// não furarem o limite. Retorna null quando o mês já está cheio.
+async function insertAffiliateWithdrawalWithinLimit({ tenantId, affiliateId, amount, fee, net, pixKey }) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(
+      'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
+      ['affiliate-withdrawal:' + tenantId + ':' + affiliateId]);
+    const limit = await affiliateWithdrawalLimit(affiliateId, tenantId, client);
+    if (limit.remaining <= 0) {
+      await client.query('ROLLBACK');
+      return { withdrawal: null, limit };
+    }
+    const ins = await client.query(
+      `INSERT INTO affiliate_withdrawals (tenant_id, affiliate_id, amount_cents, fee_cents, net_cents, pix_key, status)
+       VALUES ($1,$2,$3,$4,$5,$6,'requested') RETURNING *`,
+      [tenantId, affiliateId, amount, fee, net, pixKey]);
+    await client.query('COMMIT');
+    return {
+      withdrawal: ins.rows[0],
+      limit: { ...limit, used: limit.used + 1, remaining: limit.remaining - 1 },
+    };
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
+}
 // Estimativa local do saldo do afiliado: comissão que caiu no saldo pela
 // divisão do pagamento (venda com external_order_id 'md:...') menos os
 // saques já debitados/enviados. O saldo consultado no provedor, quando
@@ -2047,14 +2114,16 @@ async function affiliateReceiving(affiliateId, tenantId) {
       status: account.status, status_detail: account.status_detail,
     } : null,
     withdrawal_fee_cents: await affiliateWithdrawalFeeCents(account, tenantId),
+    withdrawal_limit: await affiliateWithdrawalLimit(affiliateId, tenantId),
     balance_cents: balance,
     balance_error: balanceError,
     balance_source: balance !== null ? 'provider' : 'estimate',
     ledger,
     withdrawals: withdrawals.rows,
-    note: account && account.status === 'active'
+    note: (account && account.status === 'active'
       ? 'Sua comissão das vendas pelo link de pagamento cai direto no seu saldo. O saque vai para a sua chave Pix cadastrada.'
-      : 'Cadastre sua chave Pix para sua comissão cair direto no seu saldo e poder sacar. Sem chave ativa, a comissão segue registrada para acerto com a loja.',
+      : 'Cadastre sua chave Pix para sua comissão cair direto no seu saldo e poder sacar. Sem chave ativa, a comissão segue registrada para acerto com a loja.')
+      + ' Você pode sacar até ' + AFFILIATE_WITHDRAWALS_PER_MONTH + ' vezes por mês.',
   };
 }
 // A Woovi rejeita caractere não-ASCII em name/comment ("Emoji não é
@@ -3420,6 +3489,14 @@ async function handle(req, res) {
           if (!OPENPIX_APP_ID) {
             return send(res, 503, { error: 'Recebimentos ainda não estão ativos — nenhum saque foi feito.' });
           }
+          const withdrawalLimit = await affiliateWithdrawalLimit(s.affiliateId, s.tenantId);
+          if (withdrawalLimit.remaining <= 0) {
+            return send(res, 409, {
+              error: affiliateWithdrawalLimitMessage(withdrawalLimit),
+              code: 'affiliate_withdrawal_monthly_limit',
+              withdrawal_limit: withdrawalLimit,
+            });
+          }
           let active;
           try { active = await ensureAffiliateSubaccount(s.affiliateId, s.tenantId, s.affiliate.name); }
           catch (e) { return send(res, 502, { error: e.message }); }
@@ -3445,15 +3522,23 @@ async function handle(req, res) {
             return send(res, 200, {
               confirm_required: true, amount_cents: amount, fee_cents: fee, net_cents: net,
               pix_key: active.pix_key, balance_cents: balance,
+              withdrawal_limit: withdrawalLimit,
               note: 'Confira: saque de ' + brlText(amount) + ' do seu saldo, taxa de saque de '
                 + brlText(fee) + ', você recebe ' + brlText(net) + ' na chave Pix ' + active.pix_key + '.',
             });
           }
-          const ins = await query(
-            `INSERT INTO affiliate_withdrawals (tenant_id, affiliate_id, amount_cents, fee_cents, net_cents, pix_key, status)
-             VALUES ($1,$2,$3,$4,$5,$6,'requested') RETURNING *`,
-            [s.tenantId, s.affiliateId, amount, fee, net, active.pix_key]);
-          withdrawal = ins.rows[0];
+          const inserted = await insertAffiliateWithdrawalWithinLimit({
+            tenantId: s.tenantId, affiliateId: s.affiliateId,
+            amount, fee, net, pixKey: active.pix_key,
+          });
+          if (!inserted.withdrawal) {
+            return send(res, 409, {
+              error: affiliateWithdrawalLimitMessage(inserted.limit),
+              code: 'affiliate_withdrawal_monthly_limit',
+              withdrawal_limit: inserted.limit,
+            });
+          }
+          withdrawal = inserted.withdrawal;
           if (fee > 0) {
             try {
               await wooviRequest('POST',
@@ -3488,6 +3573,7 @@ async function handle(req, res) {
           [withdrawal.id]);
         return send(res, 200, {
           withdrawal: done.rows[0],
+          withdrawal_limit: await affiliateWithdrawalLimit(s.affiliateId, s.tenantId),
           note: 'Saque enviado para a chave Pix ' + withdrawal.pix_key + ': ' + brlText(withdrawal.net_cents)
             + ' (taxa de saque de ' + brlText(withdrawal.fee_cents) + ' já descontada).',
         });

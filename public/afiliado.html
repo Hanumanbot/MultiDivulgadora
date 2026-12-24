@@ -164,6 +164,9 @@ ul{overflow-wrap:anywhere}
     if(recv.account&&recv.account.pix_key&&!$('aff-pix-key').value)$('aff-pix-key').value=recv.account.pix_key;
     if(recv.account&&recv.account.pix_key_type)$('aff-pix-type').value=recv.account.pix_key_type;
     $('aff-withdraw-box').hidden=!(recv.account&&recv.account.status==='active');
+    const wlimit=recv.withdrawal_limit||{remaining:2,next_available_at:''};
+    $('aff-withdraw').disabled=Number(wlimit.remaining||0)<=0;
+    $('aff-withdraw-amount').disabled=Number(wlimit.remaining||0)<=0;
     updateWithdrawPreview();
     const statusLabel={requested:tt('affRecvStRequested','solicitado'),fee_debited:tt('affRecvStFeeDebited','aguardando nova tentativa'),sent:tt('affRecvStSent','enviado'),failed:tt('affRecvStFailed','não concluído')};
     $('aff-withdrawals').innerHTML=recv.withdrawals&&recv.withdrawals.length
@@ -188,6 +191,13 @@ ul{overflow-wrap:anywhere}
     const balance=recvData.balance_cents!==null&&recvData.balance_cents!==undefined?recvData.balance_cents:(recvData.ledger?recvData.ledger.estimated_balance_cents:0);
     const amount=withdrawAmountCents()||balance;
     const fee=Number(recvData.withdrawal_fee_cents||0);
+    const wlimit=recvData.withdrawal_limit||{remaining:2,next_available_at:''};
+    if(Number(wlimit.remaining||0)<=0){
+      const nextDate=String(wlimit.next_available_at||'').split('-');
+      const nextText=nextDate.length===3?nextDate[2]+'/'+nextDate[1]+'/'+nextDate[0]:'';
+      el.textContent=tt('affRecvNextWithdrawal','Próximo saque liberado em')+' '+nextText+'.';
+      return;
+    }
     el.textContent=amount>fee
       ? tt('affRecvPreview','Você saca')+' '+brl(amount)+' · '+tt('affRecvWithdrawFee','Taxa de saque')+' '+brl(fee)+' · '+tt('affRecvYouReceive','você recebe')+' '+brl(amount-fee)
       : tt('affRecvPreviewLow','O valor precisa ser maior que a taxa de saque de')+' '+brl(fee)+'.';

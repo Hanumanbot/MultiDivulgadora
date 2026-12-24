@@ -315,7 +315,8 @@
       affRecvYouReceive: 'você recebe',
       affRecvPreviewLow: 'O valor precisa ser maior que a taxa de saque de',
       affRecvKeySaved: 'Chave Pix salva.', affRecvWithdrawSent: 'Saque enviado.',
-      affRecvAmountInvalid: 'Informe um valor de saque válido.'
+      affRecvAmountInvalid: 'Informe um valor de saque válido.',
+      affRecvNextWithdrawal: 'Próximo saque liberado em'
     },
     en: {
       subscribe: 'Subscribe now', startFree: 'Start free', login: 'Log in',
@@ -604,7 +605,8 @@
       affRecvYouReceive: 'you receive',
       affRecvPreviewLow: 'The amount must be higher than the withdrawal fee of',
       affRecvKeySaved: 'Pix key saved.', affRecvWithdrawSent: 'Withdrawal sent.',
-      affRecvAmountInvalid: 'Enter a valid withdrawal amount.'
+      affRecvAmountInvalid: 'Enter a valid withdrawal amount.',
+      affRecvNextWithdrawal: 'Next withdrawal available on'
     },
     es: {
       subscribe: 'Suscribirse ahora', startFree: 'Empezar gratis', login: 'Entrar',
@@ -893,7 +895,8 @@
       affRecvYouReceive: 'recibes',
       affRecvPreviewLow: 'El valor debe ser mayor que la tarifa de retiro de',
       affRecvKeySaved: 'Clave Pix guardada.', affRecvWithdrawSent: 'Retiro enviado.',
-      affRecvAmountInvalid: 'Ingresa un valor de retiro válido.'
+      affRecvAmountInvalid: 'Ingresa un valor de retiro válido.',
+      affRecvNextWithdrawal: 'Próximo retiro disponible el'
     }
   };
 
