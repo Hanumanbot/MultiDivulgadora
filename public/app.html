@@ -305,7 +305,7 @@ details.advanced summary{cursor:pointer;font-weight:800;font-size:16.5px;padding
 <div class="card">
   <div class="card-head"><span class="card-ico hot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></span>
   <div><h2 data-p18n="photoTitle">Criar anúncio</h2><p class="sub" data-p18n="photoSub">Crie o anúncio, escolha o criativo, gere o link de pagamento e agende nos grupos — tudo nesta aba.</p></div></div>
-  <div class="alert alert-warn"><span data-p18n="photoCost">Escrever o anúncio e fazer vídeo gasta um pouquinho do seu saldo da IA. A imagem com o preço por cima é de graça.</span></div>
+  <div class="alert alert-warn"><span data-p18n="photoCost">A análise da foto e o vídeo usam a sua IA conectada (o custo cai na sua chave). A imagem com máscara é gerada aqui, sem custo de IA.</span></div>
   <div id="photo-msg"></div>
   <h3 class="step-title">Passo 1 — Produto ou foto</h3>
   <div class="frow">
@@ -630,7 +630,7 @@ details.advanced summary{cursor:pointer;font-weight:800;font-size:16.5px;padding
   <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px">
     <select id="sub-plan" aria-label="Plano">
       <option value="ini">Iniciante</option><option value="pro">Pro</option>
-      <option value="cre">Creators</option><option value="emp">Empresarial</option>
+      <option value="cre">Crescimento</option><option value="emp">Empresarial</option>
     </select>
     <select id="sub-period" aria-label="Período">
       <option value="monthly">Mensal</option><option value="annual">Anual (-20%)</option>
@@ -667,24 +667,6 @@ details.advanced summary{cursor:pointer;font-weight:800;font-size:16.5px;padding
   </form>
 
 </div>
-<div class="card">
-  <div class="card-head"><div><h2>Créditos de IA</h2><p class="sub">Anúncio: 5 créditos. Vídeo: 50 ou 100 créditos. O débito ocorre apenas em caso de sucesso; com chave própria, não há consumo de créditos.</p></div></div>
-  <div id="credits-msg"></div>
-  <div class="kpis" style="margin:14px 0">
-    <div class="kpi"><div class="k-label">Fichas que posso usar</div><div class="k-value" id="credits-available">—</div></div>
-    <div class="kpi"><div class="k-label">Fichas do meu plano</div><div class="k-value" id="credits-included">—</div></div>
-    <div class="kpi"><div class="k-label">Fichas que comprei</div><div class="k-value" id="credits-purchased">—</div></div>
-    <div class="kpi"><div class="k-label">Fichas em uso agora</div><div class="k-value" id="credits-reserved">—</div></div>
-  </div>
-  <p class="sub" id="credits-note">Um instante...</p>
-  <h3>Comprar créditos (validade de 90 dias)</h3>
-  <div id="credits-packs" style="display:flex;gap:10px;flex-wrap:wrap;margin:10px 0"></div>
-  <div id="credits-result"></div>
-  <h3>Extrato de créditos</h3>
-  <div class="table-wrap"><table><thead><tr><th>Quando</th><th>O que foi</th><th>Fichas</th><th>Restou</th></tr></thead>
-  <tbody id="credits-ledger"><tr><td colspan="4" class="mut">Um instante...</td></tr></tbody></table></div>
-</div>
-
 <div class="card" id="ai-groups-config-card">
   <div class="card-head"><div><h2 data-ai-groups-title>O que a IA faz em cada grupo</h2><p class="sub" data-ai-groups-sub>Ligue só o que você quiser, grupo por grupo. Se não souber, deixe como está: ele só avisa você.</p></div></div>
   <div id="ai-groups"><p class="mut">Um instante...</p></div>
@@ -750,7 +732,7 @@ details.advanced summary{cursor:pointer;font-weight:800;font-size:16.5px;padding
 
 const $=id=>document.getElementById(id);
 let csrf='';
-const PLAN_NAMES={free:'Free',ini:'Iniciante',pro:'Pro',cre:'Creators',emp:'Empresarial'};
+const PLAN_NAMES={free:'Free',ini:'Iniciante',pro:'Pro',cre:'Crescimento',emp:'Empresarial'};
 (async()=>{
   try{
     const r=await fetch('/api/auth/me');
@@ -769,7 +751,7 @@ const PLAN_NAMES={free:'Free',ini:'Iniciante',pro:'Pro',cre:'Creators',emp:'Empr
     $('side-email').textContent=(d.user&&d.user.email)||'';
     $('side-avatar').textContent=(((d.tenant&&d.tenant.name)||'M').trim()[0]||'M').toUpperCase();
     $('top-plan-badge').textContent='Plano '+planName;
-    loadWhatsApp();loadAffiliates();loadAds();loadAi();if(typeof loadCredits==='function')loadCredits();loadReceiving();applyPhotoI18n();
+    loadWhatsApp();loadAffiliates();loadAds();loadAi();loadReceiving();applyPhotoI18n();
   }catch(e){console.error('Falha ao iniciar o painel:',e);document.body.insertAdjacentHTML('afterbegin','<div style="background:#fee;color:#900;padding:14px;text-align:center;font-weight:700">Erro ao carregar o painel: '+String(e&&e.message||e)+'</div>');}
 })();
 
@@ -984,7 +966,7 @@ $('logout').addEventListener('click',async()=>{
 });
 
 // ---------- IA dos grupos ----------
-let aiGroups=[],aiDrafts=[],aiConfigured=false,creditsAvailable=null;
+let aiGroups=[],aiDrafts=[],aiConfigured=false;
 const AI_PROVIDER_UI={
   anthropic:{model:'claude-sonnet-5-5',base:'https://api.anthropic.com/v1',key:'Cole a chave da Anthropic',keyKey:'aiKeyPlaceholderAnthropic',vision:'Ex.: claude-sonnet-5-5',helpKey:'aiProviderHelpAnthropic',help:'O Claude escreve as ofertas, responde nos grupos e olha a foto do produto. Cole a chave dele aqui em cima.'},
   gemini:{model:'gemini-2.5-flash',base:'https://generativelanguage.googleapis.com/v1beta/openai',key:'Cole a chave do Gemini',keyKey:'aiKeyPlaceholderGemini',vision:'Ex.: gemini-2.5-flash',helpKey:'aiProviderHelpGemini',help:'O Gemini escreve e olha a foto do produto. Cole a chave dele aqui em cima.'},
@@ -1022,7 +1004,7 @@ async function loadAi(){
     $('ai-kpi-moderations').textContent=d.counters?d.counters.moderations_today:'—';
     aiConfigured=!!d.ai_configured;renderJourney();$('ai-conn-status').textContent=d.ai_configured
       ? tt('aiConfigured','Ajudante ligado e pronto pra trabalhar.')
-      : tt('aiNotConfigured','IA não configurada. Conecte sua chave em Configurações ou use os créditos do plano.');
+      : tt('aiNotConfigured','Nenhuma IA conectada. Conecte sua IA em Configurações para gerar anúncios e respostas.');
     try{
       const c=await api('/api/ai/connection');
       $('ai-provider').value=normalizeAiProviderUi(c.provider);
@@ -1421,7 +1403,7 @@ function renderJourney(){
   const steps=[
     {t:'Conecte o WhatsApp',d:'Escaneie o QR Code com o número da loja.',done:!!(waConns&&waConns.some(c=>c.status==='connected')),go:'whatsapp',cta:'Conectar WhatsApp'},
     {t:'Sincronize os grupos',d:'Importe os grupos do número conectado.',done:!!(waGroups&&waGroups.length),go:'whatsapp',cta:'Sincronizar grupos'},
-    {t:'Configure a IA',d:'Conecte sua chave ou use os créditos do plano.',done:aiConfigured||(creditsAvailable>0),go:'configuracoes',cta:'Configurar IA'},
+    {t:'Conecte sua IA',d:'Informe a chave da sua IA em Configurações para gerar anúncios e respostas.',done:aiConfigured,go:'configuracoes',cta:'Conectar IA'},
     {t:'Cadastre sua chave Pix',d:'Destino dos saques das suas vendas.',done:!!(recvData&&recvData.account&&recvData.account.pix_key),go:'configuracoes',cta:'Cadastrar chave Pix'},
     {t:'Crie seu primeiro anúncio',d:'A partir de uma foto do produto.',done:!!(adRows&&adRows.length),go:'criar-anuncio',cta:'Criar anúncio'},
   ];
@@ -1614,70 +1596,6 @@ document.addEventListener('click',async(ev)=>{
   }catch(e){msg('aff-msg',e.message,false);}
   inv.disabled=false;
 });
-async function loadCredits(){
-  try{
-    const d=await api('/api/ai/credits');
-    creditsAvailable=d.available;$('credits-available').textContent=d.available;renderJourney();
-    $('credits-included').textContent=d.included_balance;
-    $('credits-purchased').textContent=d.purchased_balance;
-    $('credits-reserved').textContent=d.reserved;
-    $('credits-note').textContent=d.note+' Seu plano dá '+d.included_monthly+' créditos'+(d.plan==='free'?' uma única vez':' por mês')+'.';
-    $('credits-packs').innerHTML=d.packs.map(pk=>'<span style="display:inline-flex;gap:6px;align-items:center"><b>'+pk.credits+' créditos</b> '+brl(pk.brl_cents)
-      +' <button class="act" type="button" data-credit-pack="'+pk.id+'" data-credit-provider="openpix">Pix</button>'
-      +' <button class="act" type="button" data-credit-pack="'+pk.id+'" data-credit-provider="stripe">Cartão</button></span>').join('');
-    $('credits-ledger').innerHTML=d.ledger.length?d.ledger.map(l=>'<tr><td>'+fmtDate(l.created_at)+'</td><td>'+esc(l.description||l.kind)+'</td><td>'+(l.credits>0?'+':'')+l.credits+'</td><td>'+l.balance_after+'</td></tr>').join('')
-      :emptyRow(4,'Sem uso de créditos ainda','O extrato aparecerá aqui.');
-  }catch(e){$('credits-note').textContent=e.message;}
-}
-document.addEventListener('click',async(ev)=>{
-  const btn=ev.target.closest('[data-credit-pack]');
-  if(!btn)return;
-  btn.disabled=true;
-  try{
-    const d=await api('/api/ai/credits/purchase',{method:'POST',body:JSON.stringify({
-      pack:btn.dataset.creditPack,provider:btn.dataset.creditProvider})});
-    if(d.url){location.href=d.url;return;}
-    $('credits-result').innerHTML=(d.qr_code_image?'<img alt="QR Code Pix" style="max-width:240px;width:100%" src="'+esc(d.qr_code_image)+'">':'')
-      +(d.payment_link_url?'<p><a href="'+esc(d.payment_link_url)+'" target="_blank" rel="noopener">Abrir o link pra pagar</a></p>':'')
-      +(d.br_code?'<p class="mut" style="word-break:break-all">'+esc(d.br_code)+'</p>':'')
-      +'<p class="mut">'+esc(d.note||'Os créditos são liberados após a confirmação do pagamento.')+'</p>'
-      +'<p id="credits-pix-status" role="status" aria-live="polite" style="color:#00876f;font-weight:700">'+esc(tt('pixAwaiting','Aguardando o pagamento… esta tela confirma sozinha quando o Pix cair.'))+'</p>';
-    // Confirmação na tela: consulta o status a cada 3s (teto de 15 min) e
-    // troca o QR pelo sucesso quando o Pix cai, sem exigir refresh.
-    if(window.__creditsPixPoll)clearInterval(window.__creditsPixPoll);
-    if(d.correlation_id){
-      const startedAt=Date.now();
-      const tick=async()=>{
-        if(Date.now()-startedAt>15*60*1000){
-          clearInterval(window.__creditsPixPoll);window.__creditsPixPoll=null;
-          const el=$('credits-pix-status');
-          if(el)el.textContent=tt('pixStillWaiting','Ainda não vimos a confirmação. Se você já pagou, aguarde alguns minutos e atualize a página — a liberação é automática.');
-          return;
-        }
-        try{
-          const st=await api('/api/checkout/pix-status?correlation_id='+encodeURIComponent(d.correlation_id));
-          if(st.state==='confirmed'){
-            clearInterval(window.__creditsPixPoll);window.__creditsPixPoll=null;
-            $('credits-result').innerHTML='<p style="color:#00876f;font-weight:800;font-size:18px">✓ '
-              +esc(tt('pixConfirmed','Pagamento confirmado!'))+'</p><p class="mut">'
-              +esc(tt('pixConfirmedCredits','{credits} créditos entraram no seu saldo.',{credits:st.credits||d.credits||''}))+'</p>';
-            loadCredits();
-          }else if(st.state==='expired'||st.state==='cancelled'||st.state==='rejected'||st.state==='failed'){
-            clearInterval(window.__creditsPixPoll);window.__creditsPixPoll=null;
-            const el=$('credits-pix-status');
-            if(el)el.textContent=tt(st.state==='expired'||st.state==='cancelled'?'pixExpired':'pixRejected',
-              st.state==='expired'||st.state==='cancelled'
-                ?'Este Pix expirou sem pagamento. Gere um novo para continuar.'
-                :'O pagamento foi recusado. Gere um novo Pix para tentar de novo.');
-          }
-        }catch(e){/* erro transitório: próximo ciclo tenta de novo */}
-      };
-      window.__creditsPixPoll=setInterval(tick,3000);tick();
-    }
-  }catch(e){msg('credits-msg',e.message,false);}
-  btn.disabled=false;
-});
-if(typeof csrf!=='undefined'&&csrf)loadCredits();
 </script>
 </body>
 </html>

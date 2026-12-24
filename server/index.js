@@ -52,7 +52,8 @@ const OPENPIX_API_BASE = (process.env.OPENPIX_API_BASE || 'https://api.woovi.com
 const OPENPIX_WEBHOOK_PUBLIC_KEY = process.env.OPENPIX_WEBHOOK_PUBLIC_KEY || '';
 const OPENPIX_WEBHOOK_SECRET = process.env.OPENPIX_WEBHOOK_SECRET || '';
 const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || '').replace(/\/$/, '');
-// IA da plataforma (créditos por plano): chave SÓ por env, nunca no código.
+// IA da plataforma (dormente desde 23/12/2026: créditos não são vendidos;
+// geração nova é só com a IA do cliente). Chave SÓ por env, nunca no código.
 // Claude/Anthropic é o padrão para texto e visão. Variáveis genéricas:
 // PLATFORM_AI_PROVIDER (anthropic|gemini|openai-compatible),
 // PLATFORM_AI_API_KEY, PLATFORM_AI_MODEL, PLATFORM_AI_VISION_MODEL e
@@ -133,7 +134,7 @@ const FEATURES_I18N = {
     'Filas e agendamento': 'Queues and scheduling', 'Fura fila e marcar todos': 'Queue jump and tag everyone',
     'Segmentação por nicho': 'Niche segmentation', 'SubID por marketplace': 'SubID per marketplace',
     'Respostas no Instagram': 'Instagram replies', 'Tudo do Pro': 'Everything in Pro',
-    'Conexão extra por R$ 29,90': 'Extra connection available', 'Tudo do Creators': 'Everything in Creators',
+    'Conexão extra por R$ 29,90': 'Extra connection available', 'Tudo do Crescimento': 'Everything in Creators',
     '2 números conectados': '2 connected numbers', 'Infraestrutura dedicada': 'Dedicated infrastructure',
     'Criação manual de anúncios e agendamento': 'Manual ad creation and scheduling',
     'Taxa Pix de 10% por venda — a maior entre os planos': '10% Pix fee per sale — the highest of all plans',
@@ -154,7 +155,7 @@ const FEATURES_I18N = {
     'Filas e agendamento': 'Colas y programación', 'Fura fila e marcar todos': 'Saltar la cola y etiquetar a todos',
     'Segmentação por nicho': 'Segmentación por nicho', 'SubID por marketplace': 'SubID por marketplace',
     'Respostas no Instagram': 'Respuestas en Instagram', 'Tudo do Pro': 'Todo lo del Pro',
-    'Conexão extra por R$ 29,90': 'Conexión extra disponible', 'Tudo do Creators': 'Todo lo de Creators',
+    'Conexão extra por R$ 29,90': 'Conexión extra disponible', 'Tudo do Crescimento': 'Todo lo de Creators',
     '2 números conectados': '2 números conectados', 'Infraestructura dedicada': 'Infraestructura dedicada',
     'Criação manual de anúncios e agendamento': 'Creación manual de anuncios y programación',
     'Taxa Pix de 10% por venda — a maior entre os planos': 'Tarifa Pix del 10% por venta — la mayor de todos los planes',
@@ -204,18 +205,18 @@ const PLANS = {
   free: { id: 'free', name: 'Free', price_monthly: 0, annual_discount_pct: 20, guarantee_days: 7,
     groups_limit: 1, connections_limit: 1, resellers_limit: 0,
     features: ['Post sob demanda', 'Criação manual de anúncios e agendamento', 'Taxa Pix de 10% por venda — a maior entre os planos', 'IA dos grupos nos planos pagos', 'Links de afiliado automáticos', 'Vitrine básica', 'Link de pagamento Pix'] },
-  ini: { id: 'ini', name: 'Iniciante', price_monthly: 59.90, annual_discount_pct: 20, guarantee_days: 7,
+  ini: { id: 'ini', name: 'Iniciante', price_monthly: 59, annual_discount_pct: 20, guarantee_days: 7,
     groups_limit: 1, connections_limit: 1, resellers_limit: 0,
     features: ['Gerador de ofertas sem limite', 'IA dos grupos: respostas, moderação e posts', 'Taxa Pix de 7% por venda', 'Links de afiliado automáticos', 'Imagens para Instagram', 'Vitrine personalizada', 'Promoções no WhatsApp', 'Link de pagamento Pix'] },
-  pro: { id: 'pro', name: 'Pro', price_monthly: 89.90, annual_discount_pct: 20, guarantee_days: 7,
+  pro: { id: 'pro', name: 'Pro', price_monthly: 89, annual_discount_pct: 20, guarantee_days: 7,
     groups_limit: 5, connections_limit: 2, resellers_limit: 5,
     features: ['Tudo do Iniciante', 'Gestão de leads', 'Espelhamento e modo clone', 'Link preview', 'Filas e agendamento', 'Fura fila e marcar todos', 'Segmentação por nicho', 'SubID por marketplace', 'Respostas no Instagram', 'Taxa Pix de 5% por venda', 'Link de pagamento Pix'] },
-  cre: { id: 'cre', name: 'Creators', price_monthly: 149, annual_discount_pct: 20, guarantee_days: 7, popular: true,
+  cre: { id: 'cre', name: 'Crescimento', price_monthly: 149, annual_discount_pct: 20, guarantee_days: 7, popular: true,
     groups_limit: 15, connections_limit: 3, resellers_limit: 20,
     features: ['Tudo do Pro', 'Conexão extra por R$ 29,90', 'Taxa Pix de 3% por venda', 'Link de pagamento Pix'] },
   emp: { id: 'emp', name: 'Empresarial', price_monthly: 300, from_price: true, annual_discount_pct: 20, guarantee_days: 7,
     groups_limit: 300, connections_limit: 5, resellers_limit: 100,
-    features: ['Tudo do Creators', '2 números conectados', 'Infraestrutura dedicada', 'Consultoria de configuração', 'Taxa Pix de 2% por venda', 'Link de pagamento Pix'] },
+    features: ['Tudo do Crescimento', '2 números conectados', 'Infraestrutura dedicada', 'Consultoria de configuração', 'Taxa Pix de 2% por venda', 'Link de pagamento Pix'] },
 };
 function planOf(id) { return PLANS[id] || PLANS.free; }
 // Taxa da plataforma sobre a venda do produto, por plano (o restante do
@@ -1802,41 +1803,19 @@ async function resumeVideoJobs() {
 async function startVideoGeneration({ tenantId, plan, ad, productId, prompt, duration, aspect, quality, funding }) {
   await ensureProductSchema();
   const conn = await tenantAiConn(tenantId);
-  const byokCfg = videoConfig(conn);
-  const useCredits = funding === 'credits' || (!byokCfg && funding !== 'byok');
-  let cfg = byokCfg;
-  let reservation = null;
-  let cost = null;
-  if (useCredits) {
-    const kind = quality === 'fast' ? 'video_fast' : 'video_lite';
-    cost = AI_CREDIT_COSTS[kind];
-    cfg = platformVideoConfig(quality === 'fast' ? 'fast' : 'lite');
-    if (!cfg) {
-      const err = new Error('Vídeo por créditos não configurado: Claude não gera vídeo, a chave Gemini/Veo da plataforma (GEMINI_API_KEY) não está ligada e nenhum provedor de vídeo BYOK está conectado — nenhum crédito foi debitado. Conecte sua chave de vídeo na seção IA dos grupos.');
-      err.code = 'platform_ai_not_configured';
-      throw err;
-    }
-    reservation = await reserveAiCredits(tenantId, plan || await tenantPlanId(tenantId),
-      kind, 'video:' + tenantId + ':' + crypto.randomUUID());
-  } else if (!cfg) {
-    const err = new Error('Nenhum provedor de vídeo conectado: Claude não gera vídeo; conecte uma chave de vídeo Gemini/Veo ou compatível na seção IA dos grupos, em "Sua IA (BYOK)", ou gere com créditos se o vídeo da plataforma estiver ligado. A imagem com máscara funciona sem isso.');
+  const cfg = videoConfig(conn);
+  if (!cfg) {
+    const err = new Error('Nenhum provedor de vídeo conectado: Claude não gera vídeo. Conecte sua chave de vídeo (Gemini/Veo ou compatível) em Configurações, nas opções avançadas da IA. A imagem com máscara funciona sem isso.');
     err.code = 'video_not_connected';
     throw err;
   }
-  let media;
-  try {
-    media = await insertMedia({
-      tenant_id: tenantId, ad_id: ad.id, product_id: productId || null, kind: 'video',
-      mime_type: 'video/mp4', duration_seconds: duration,
-      aspect: aspect === 'square' ? '1:1' : '9:16', status: 'generating',
-      provider: cfg.provider, prompt,
-      credit_reservation_id: reservation ? reservation.id : null,
-      credit_cost: cost, funding: useCredits ? 'credits' : 'byok',
-    });
-  } catch (e) {
-    if (reservation) await releaseAiCredits(reservation.id);
-    throw e;
-  }
+  const media = await insertMedia({
+    tenant_id: tenantId, ad_id: ad.id, product_id: productId || null, kind: 'video',
+    mime_type: 'video/mp4', duration_seconds: duration,
+    aspect: aspect === 'square' ? '1:1' : '9:16', status: 'generating',
+    provider: cfg.provider, prompt,
+    credit_reservation_id: null, credit_cost: null, funding: 'byok',
+  });
   runVideoJob(media.id).catch(() => {});
   return media;
 }
@@ -2496,8 +2475,10 @@ async function createAffiliateEntryCharge(affiliate, tenantName, plan) {
   };
 }
 
-// ---------- Créditos de IA por plano ----------
-// Desenho aprovado (13/12/2026): imagem 5, vídeo lite 50, vídeo fast 100;
+// ---------- Créditos de IA (dormente desde 23/12/2026) ----------
+// Venda desativada: o cliente conecta a própria IA. Este bloco fica só
+// para webhook de compras antigas, vídeos já em geração e dados existentes.
+// Desenho original (13/12/2026): imagem 5, vídeo lite 50, vídeo fast 100;
 // incluídos/mês Free 25 (uma vez), Iniciante 200, Pro 500, Creators 1000,
 // Empresarial 2500; pacotes 500/1500/5000 com validade de 90 dias.
 // Débito só no sucesso: reserva antes, commit depois, falha libera.
@@ -4244,123 +4225,16 @@ async function handle(req, res) {
     } catch (e) { return serverError(res, e); }
   }
 
-  // --- Créditos de IA: saldo, extrato e compra de pacotes ---
-  if (p === '/api/ai/credits' && method === 'GET') {
-    if (!requireDb(res)) return;
-    try {
-      const status = await aiCreditsStatus(req.session.tenantId, req.session.tenant.plan);
-      const ledger = await query(
-        `SELECT id, kind, credits, balance_after, description, created_at
-           FROM ai_credit_ledger WHERE tenant_id=$1
-          ORDER BY created_at DESC, id DESC LIMIT 50`,
-        [req.session.tenantId]);
-      const lots = await query(
-        `SELECT source, remaining, period, expires_at FROM ai_credit_lots
-          WHERE tenant_id=$1 AND remaining > 0
-            AND (expires_at IS NULL OR expires_at > now())
-          ORDER BY expires_at ASC NULLS LAST, id ASC`,
-        [req.session.tenantId]);
-      return send(res, 200, Object.assign({}, status, {
-        ledger: ledger.rows, lots: lots.rows,
-        note: status.platform_ai_configured
-          ? 'Geração de texto/imagem com a IA da plataforma (' + platformAiLabel() + ') debita créditos só no sucesso. Vídeo por créditos usa Gemini/Veo (Claude não gera vídeo) e está ' + (status.platform_video_configured ? 'ligado.' : 'desligado.') + ' Com sua própria IA (BYOK), nenhum crédito é debitado.'
-          : 'A IA da plataforma ainda não está configurada (' + platformAiLabel() + '): os créditos aparecem aqui, mas a geração por créditos só funciona quando a chave for ligada. BYOK continua funcionando sem debitar créditos.',
-      }));
-    } catch (e) { return serverError(res, e); }
-  }
-  if (p === '/api/ai/credits/purchase' && method === 'POST') {
-    if (!requireDb(res)) return;
-    if (req.session.role !== 'owner' && !req.session.is_admin) {
-      return send(res, 403, { error: 'Só o dono da conta pode comprar créditos' });
-    }
-    try {
-      await ensureProductSchema();
-      const body = await readJson(req, 256 * 1024);
-      const pack = AI_CREDIT_PACKS[String(body.pack || '')];
-      if (!pack) return send(res, 400, { error: 'Pacote inválido (pack500, pack1500 ou pack5000)' });
-      const provider = body.provider === 'stripe' ? 'stripe' : 'openpix';
-      const lang = ['pt', 'en', 'es'].includes(body.lang) ? body.lang : null;
-      const region = regionOf(req, lang);
-      if (provider === 'stripe') {
-        if (!STRIPE_SECRET_KEY) {
-          return send(res, 503, { error: 'Pagamento com cartão não configurado (STRIPE_SECRET_KEY) — nenhuma cobrança foi feita.' });
-        }
-        const currency = region.currency;
-        const amount = currency === 'USD' ? pack.usd_cents : pack.brl_cents;
-        const base = publicBaseUrl(req);
-        const form = new URLSearchParams({
-          mode: 'payment',
-          success_url: base + '/app.html?credits=success#ia',
-          cancel_url: base + '/app.html?credits=cancelled#ia',
-          client_reference_id: String(req.session.tenantId),
-          'metadata[kind]': 'ai_credits',
-          'metadata[tenant_id]': String(req.session.tenantId),
-          'metadata[pack]': pack.id,
-          'metadata[credits]': String(pack.credits),
-          'line_items[0][quantity]': '1',
-          'line_items[0][price_data][currency]': currency.toLowerCase(),
-          'line_items[0][price_data][unit_amount]': String(amount),
-          'line_items[0][price_data][product_data][name]':
-            region.brand + ' — ' + pack.credits + ' créditos de IA',
-        });
-        const r = await fetch('https://api.stripe.com/v1/checkout/sessions', {
-          method: 'POST',
-          headers: { Authorization: 'Bearer ' + STRIPE_SECRET_KEY, 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: form.toString(),
-        });
-        const data = await r.json().catch(() => ({}));
-        if (!r.ok || !data.url) {
-          console.error('[stripe] compra de créditos falhou:', r.status,
-            data && data.error && data.error.message);
-          return send(res, 502, { error: 'Não foi possível criar o checkout no Stripe — tente novamente.' });
-        }
-        await query(
-          `INSERT INTO ai_credit_purchases
-             (tenant_id, provider, external_id, pack, credits, currency, amount_cents, status)
-           VALUES ($1,'stripe',$2,$3,$4,$5,$6,'pending')
-           ON CONFLICT (provider, external_id) DO NOTHING`,
-          [req.session.tenantId, String(data.id), pack.id, pack.credits, currency, amount]);
-        return send(res, 200, {
-          provider: 'stripe', url: data.url, currency,
-          amount_cents: amount, credits: pack.credits,
-        });
-      }
-      if (!OPENPIX_APP_ID) {
-        return send(res, 503, { error: 'Pagamento Pix não configurado (OPENPIX_APP_ID) — nenhuma cobrança foi feita.' });
-      }
-      const correlationID = 'md-credits-' + req.session.tenantId + '-' + crypto.randomUUID();
-      const r = await fetch(OPENPIX_API_BASE + '/api/v1/charge', {
-        method: 'POST',
-        headers: { Authorization: OPENPIX_APP_ID, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          correlationID,
-          value: pack.brl_cents,
-          comment: 'Multi Divulgadora - ' + pack.credits + ' creditos de IA',
-          expiresIn: 3600,
-        }),
-      });
-      const data = await r.json().catch(() => ({}));
-      const charge = data && data.charge ? data.charge : null;
-      if (!r.ok || !charge) {
-        console.error('[openpix] compra de créditos falhou:', r.status,
-          data && (data.error || data.message));
-        return send(res, 502, { error: 'Não foi possível criar a cobrança Pix — tente novamente.' });
-      }
-      await query(
-        `INSERT INTO ai_credit_purchases
-           (tenant_id, provider, external_id, pack, credits, currency, amount_cents, status)
-         VALUES ($1,'openpix',$2,$3,$4,'BRL',$5,'pending')
-         ON CONFLICT (provider, external_id) DO NOTHING`,
-        [req.session.tenantId, correlationID, pack.id, pack.credits, pack.brl_cents]);
-      return send(res, 200, {
-        provider: 'openpix', correlation_id: correlationID, currency: 'BRL',
-        amount_cents: pack.brl_cents, credits: pack.credits,
-        br_code: charge.brCode || null,
-        qr_code_image: await qrFromBrCode(charge.brCode) || await qrImageDataUri(charge.qrCodeImage),
-        payment_link_url: charge.paymentLinkUrl || null,
-        note: 'Os créditos entram no saldo automaticamente quando o Pix é confirmado (validade de 90 dias).',
-      });
-    } catch (e) { return serverError(res, e); }
+  // --- Créditos de IA: venda desativada (decisão de 23/12/2026) ---
+  // O cliente conecta a própria IA (BYOK); não vendemos pacotes nem
+  // exibimos saldo/extrato. As tabelas e o webhook de compras antigas
+  // seguem dormentes/idempotentes para cobranças já geradas.
+  if ((p === '/api/ai/credits' && method === 'GET')
+      || (p === '/api/ai/credits/purchase' && method === 'POST')) {
+    return send(res, 410, {
+      error: 'Créditos de IA não são mais vendidos. Conecte sua própria IA em Configurações para gerar anúncios, vídeo e respostas.',
+      code: 'ai_credits_discontinued',
+    });
   }
 
   // --- Anúncio a partir de foto + recebimentos com split Woovi ---
@@ -4386,26 +4260,12 @@ async function handle(req, res) {
         const photo = parsePhotoInput(body);
         if (photo.error) return send(res, 400, { error: photo.error });
         await ensureProductSchema();
-        const byokAi = await tenantAi(tid);
-        const useCredits = body.funding === 'credits' || (!byokAi && body.funding !== 'byok');
-        const ai = useCredits ? platformAiConn() : byokAi;
+        const ai = await tenantAi(tid);
         if (!ai) {
           return send(res, 409, {
-            error: useCredits
-              ? 'IA da plataforma não configurada (' + platformAiLabel() + ') e nenhuma IA BYOK conectada — nenhum crédito foi debitado e nenhum anúncio foi inventado.'
-              : 'Nenhuma IA conectada: conecte sua chave de IA (BYOK) na seção IA dos grupos para analisar a foto. Nenhum anúncio foi inventado.',
-            code: useCredits ? 'platform_ai_not_configured' : 'ai_not_connected',
+            error: 'Nenhuma IA conectada: conecte sua IA em Configurações para analisar a foto. Nenhum anúncio foi inventado.',
+            code: 'ai_not_connected',
           });
-        }
-        let reservation = null;
-        if (useCredits) {
-          try {
-            reservation = await reserveAiCredits(tid, plan, 'image',
-              'image:' + tid + ':' + crypto.randomUUID());
-          } catch (e) {
-            return send(res, e.code === 'insufficient_credits' ? 402 : 503,
-              { error: e.message, code: e.code || null });
-          }
         }
         const normalizedAiConn = normalizeAiConnection(ai.conn);
         const model = normalizedAiConn.vision_model || normalizedAiConn.model;
@@ -4425,11 +4285,8 @@ async function handle(req, res) {
             ],
           });
         } catch (e) {
-          if (reservation) await releaseAiCredits(reservation.id);
           console.error('[foto] análise falhou:', e.message);
-          return send(res, 502, { error: (useCredits
-            ? 'Falha ao chamar a IA da plataforma — nenhum crédito foi debitado. '
-            : 'Falha ao chamar a IA de visão do cliente (modelo ' + model + '). ') + e.message });
+          return send(res, 502, { error: 'Falha ao chamar a sua IA de visão (modelo ' + model + '). ' + e.message });
         }
         let parsed = null;
         try {
@@ -4437,11 +4294,7 @@ async function handle(req, res) {
           parsed = JSON.parse(out.slice(start, end + 1));
         } catch (e) { parsed = null; }
         if (!parsed || !String(parsed.title || '').trim()) {
-          if (reservation) await releaseAiCredits(reservation.id);
-          return send(res, 502, { error: 'A IA não retornou um anúncio válido a partir da foto — tente outra foto ou outro modelo de visão.' + (useCredits ? ' Nenhum crédito foi debitado.' : '') });
-        }
-        if (reservation) {
-          await commitAiCredits(reservation.id, 'Análise de foto para anúncio (5 créditos)');
+          return send(res, 502, { error: 'A IA não retornou um anúncio válido a partir da foto — tente outra foto ou outro modelo de visão.' });
         }
         const price = Number.isInteger(parsed.price_cents) && parsed.price_cents > 0 ? parsed.price_cents : null;
         return send(res, 200, {
@@ -4453,11 +4306,8 @@ async function handle(req, res) {
             post_text: String(parsed.post_text || '').slice(0, 2000),
             motion_prompt: String(parsed.motion_prompt || '').slice(0, 1000),
           },
-          model, ai: true, funding: useCredits ? 'credits' : 'byok',
-          credits_debited: useCredits ? AI_CREDIT_COSTS.image : 0,
-          note: (useCredits
-            ? 'Gerado pela IA da plataforma (' + AI_CREDIT_COSTS.image + ' créditos debitados). Revise os campos antes de salvar'
-            : 'Gerado pela sua IA (BYOK, custo no seu provedor). Revise os campos antes de salvar')
+          model, ai: true, funding: 'byok',
+          note: 'Gerado pela sua IA conectada (custo no seu provedor). Revise os campos antes de salvar'
             + (price === null ? '; nenhum preço visível na foto, então o preço ficou vazio.' : '.'),
         });
       }
@@ -4526,7 +4376,7 @@ async function handle(req, res) {
             video = mediaPublic(await startVideoGeneration({
               tenantId: tid, plan, ad, productId: product ? product.id : null, prompt, duration, aspect,
               quality: v.quality === 'fast' ? 'fast' : 'lite',
-              funding: v.funding === 'credits' || v.funding === 'byok' ? v.funding : undefined,
+              funding: 'byok',
             }));
             media.push(video);
           } catch (e) { errors.video = e.message; }
@@ -4593,13 +4443,11 @@ async function handle(req, res) {
           const media = await startVideoGeneration({
             tenantId: tid, plan, ad: adR.rows[0], productId: photo.product_id, prompt, duration, aspect,
             quality: body.quality === 'fast' ? 'fast' : 'lite',
-            funding: body.funding === 'credits' || body.funding === 'byok' ? body.funding : undefined,
+            funding: 'byok',
           });
-          return send(res, 202, { media: mediaPublic(media), note: media.funding === 'credits'
-            ? 'Vídeo gerando na IA da plataforma (' + media.credit_cost + ' créditos reservados; o débito só acontece quando o vídeo ficar pronto). Pode levar minutos; o status atualiza na tela.'
-            : 'Vídeo gerando no seu provedor (BYOK, custo na sua chave). Pode levar minutos; o status atualiza na tela.' });
+          return send(res, 202, { media: mediaPublic(media), note: 'Vídeo gerando no seu provedor (custo na sua chave). Pode levar minutos; o status atualiza na tela.' });
         } catch (e) {
-          return send(res, e.code === 'insufficient_credits' ? 402 : (e.code === 'video_not_connected' || e.code === 'platform_ai_not_configured') ? 409 : 502, { error: e.message, code: e.code || null });
+          return send(res, e.code === 'video_not_connected' ? 409 : 502, { error: e.message, code: e.code || null });
         }
       }
       const adPayMatch = p.match(/^\/api\/ads\/(\d+)\/payment-link$/);

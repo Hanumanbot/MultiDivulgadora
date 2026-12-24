@@ -25,7 +25,7 @@
   // Espelho no servidor: PLAN_PRICES_USD em server/index.js. Sem conversão
   // automática de câmbio: são valores próprios, editáveis num lugar só.
   var PLAN_PRICES_USD = { free: 0, ini: 12, pro: 19, cre: 29, emp: 59 };
-  var PLAN_PRICES_BRL = { free: 0, ini: 59.90, pro: 89.90, cre: 149, emp: 300 };
+  var PLAN_PRICES_BRL = { free: 0, ini: 59, pro: 89, cre: 149, emp: 300 };
 
   // Dicionário de textos da interface (chaves próprias, usadas via t()).
   var UI = {
@@ -164,7 +164,7 @@
       aiVideoKey: "Chave do vídeo (fica em segredo)",
       photoTitle: "Criar anúncio",
       photoSub: "Envie uma foto, revise as informações e gere o anúncio com link de pagamento Pix.",
-      photoCost: "A análise da foto e o vídeo consomem créditos de IA ou a sua chave conectada. A imagem com máscara é gerada sem custo de IA.",
+      photoCost: "A análise da foto e o vídeo usam a sua IA conectada (o custo cai na sua chave). A imagem com máscara é gerada aqui, sem custo de IA.",
       photoFile: "Escolha a foto do produto",
       photoAnalyze: "Gerar com IA",
       photoFieldTitle: "Nome do produto",
@@ -964,7 +964,7 @@
       "Respostas no Instagram": "Instagram replies",
       "Tudo do Pro": "Everything in Pro",
       "Conexão extra por R$ 29,90": "Extra connection for R$ 29.90",
-      "Tudo do Creators": "Everything in Creators",
+      "Tudo do Crescimento": "Everything in Creators",
       "2 números conectados": "2 connected numbers",
       "Infraestrutura dedicada": "Dedicated infrastructure",
       "Consultoria de configuração": "Setup consulting",
@@ -1039,7 +1039,7 @@
       "Respostas no Instagram": "Respuestas en Instagram",
       "Tudo do Pro": "Todo lo del Pro",
       "Conexão extra por R$ 29,90": "Conexión extra por R$ 29,90",
-      "Tudo do Creators": "Todo lo del Creators",
+      "Tudo do Crescimento": "Todo lo del Creators",
       "2 números conectados": "2 números conectados",
       "Infraestrutura dedicada": "Infraestructura dedicada",
       "Consultoria de configuração": "Consultoría de configuración",
